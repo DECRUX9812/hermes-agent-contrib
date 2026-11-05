@@ -3,10 +3,11 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from dataclasses import asdict
 from pathlib import Path
 
-from agent.credential_persistence import fingerprint_secret_value
+from agent.credential_persistence import _is_secret_payload_key, fingerprint_secret_value
 from hermes_state_runtime import RuntimeStoreError
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,52 @@ def _defined(root, path):
     return value
 
 
+_SECRET_CONTAINERS = frozenset({'env', 'headers', 'extra_headers', 'docker_env', 'docker_extra_args',
+                                'terminal_docker_env', 'terminal_docker_extra_args'})
+_CREDENTIAL_VALUE = re.compile(r'(?i)(?:bearer|basic)\s+\S+|^(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_]|^(?=.*[0-9_-])[A-Za-z0-9_.=+/-]{4,}$')
+_CREDENTIAL_KEY = re.compile(r'(?i)(?:auth|token|secret|key|passw|cookie|cred|session)')
+
+
+def _container_has_credentials(container):
+    """Whether a container (``extra_headers``, ``headers``, ``env``, ...) carries a credential: a
+    credential-named key or a value shaped like a bearer token. Non-credential metadata stays plain."""
+    if not isinstance(container, dict):
+        return False
+    from hermes_cli.config import _is_secret_config_key
+    for key, value in container.items():
+        if _is_secret_config_key(key) or _is_secret_payload_key(key):
+            return True
+        if isinstance(key, str) and _CREDENTIAL_KEY.search(key):
+            return True
+        if isinstance(value, str) and _CREDENTIAL_VALUE.search(value):
+            return True
+    return False
+
+
+def _frozen_secret_paths(policy):
+    ref = policy.config_secret_ref
+    if not ref or not ref.startswith(PREFIX):
+        return set()
+    try:
+        entries = json.loads(ref[len(PREFIX):]).get('entries', [])
+    except (ValueError, TypeError):
+        return set()
+    return {tuple(path) for path, _ in entries}
+
+
+def _route_field_is_secret(field, value, path, frozen_paths):
+    """Whether a model/provider field is a credential the route authenticates with. Mirrors
+    ``_extract_config_secrets``: secret names and suffix matches, plus a container (``extra_headers``,
+    ``headers``, ``env``) only when it holds a credential, so non-credential metadata drops."""
+    from hermes_cli.config import _SECRET_CONFIG_KEYS
+    name = str(field).lower()
+    if name in _SECRET_CONFIG_KEYS or name in ('key_env', 'api_key_env') or _is_secret_payload_key(field):
+        return True
+    if name in _SECRET_CONTAINERS:
+        return _container_has_credentials(value) or (value is None and path in frozen_paths)
+    return False
+
+
 def _route_paths(policy):
     """Secret paths the session's own route authenticates with: its ``model:`` block, a direct alias's
     key (``api_key_from``) and the one ``providers:`` / ``custom_providers:`` entry the runtime's own
@@ -34,8 +81,10 @@ def _route_paths(policy):
     from hermes_cli.runtime_provider_custom import (custom_provider_config_path_for_url,
                                                     named_custom_provider_config_path)
     config = json.loads(policy.config_json)
+    frozen_paths = _frozen_secret_paths(policy)
     model = config.get('model') if isinstance(config.get('model'), dict) else {}
-    paths = {('model', key) for key in model}
+    paths = {('model', key) for key, value in model.items()
+             if _route_field_is_secret(key, value, ('model', key), frozen_paths)}
     if isinstance(model.get('api_key_from'), list):
         paths.add(tuple(model['api_key_from']))
     provider = str(model.get('provider') or '')
@@ -45,8 +94,9 @@ def _route_paths(policy):
     else:
         selected = named_custom_provider_config_path(provider, config)
     entry = _defined(config, selected) if selected else _ABSENT
-    if isinstance(entry, dict):
-        paths |= {selected + (field,) for field in entry}
+    if selected and isinstance(entry, dict):
+        paths |= {selected + (field,) for field, value in entry.items()
+                  if _route_field_is_secret(field, value, selected + (field,), frozen_paths)}
     return paths
 
 
@@ -241,6 +291,27 @@ def secrets_moved(ref, secrets, sections):
     return frozen != {path: _fingerprint(value) for path, value in secrets.items()}
 
 
+def _respell_secret(config, lookup, fingerprint):
+    """The secret when *lookup* is absent but its sibling pointer resolves to the same fingerprint
+    (inline ``api_key`` <-> ``key_env``/``api_key_env``), else ``None``."""
+    if len(lookup) <= 1:
+        return None
+    block = _defined(config, lookup[:-1])
+    if not isinstance(block, dict):
+        return None
+    field = str(lookup[-1]).lower()
+    if field in ('api_key', 'apikey', 'key'):
+        from hermes_cli.runtime_provider_custom import _key_env_secret
+        resolved = _key_env_secret(block, 'recover_config_secrets')
+        fp = _fingerprint(resolved) if resolved else None
+        return resolved if fp and hmac.compare_digest(fp, fingerprint) else None
+    if field in ('key_env', 'api_key_env'):
+        inline = block.get('api_key') or block.get('apikey') or block.get('key')
+        fp = _fingerprint(inline) if inline else None
+        return inline if fp and hmac.compare_digest(fp, fingerprint) else None
+    return None
+
+
 def recover_config_secrets(authority, policy, skip=None):
     """The frozen config secrets; entries under a *skip* section are neither re-read nor checked. Every
     caller of a following session skips its followed sections: the live profile supplies them, so a key
@@ -278,6 +349,11 @@ def recover_config_secrets(authority, policy, skip=None):
             value = _defined(value, lookup)
             actual = None if value is _ABSENT else _fingerprint(value)
             if actual is None or not hmac.compare_digest(actual, fingerprint):
+                if value is _ABSENT:
+                    respelled = _respell_secret(config, lookup, fingerprint)
+                    if respelled is not None:
+                        values[tuple(path)] = respelled
+                        continue
                 if route is None:
                     route = _route_paths(policy)
                 if tuple(path) in route:
@@ -348,6 +424,14 @@ def disable_dropped_secrets(config, dropped, session=None):
     override using it is replaced by the session's primary route (``provider: main``). Never substitutes."""
     if not dropped:
         return config
+    for path in dropped:
+        if not path or path[0] is None:
+            continue
+        target = config
+        for key in path[:-1]:
+            target = target.get(key) if isinstance(target, dict) else None
+        if isinstance(target, dict) and path[-1] in target:
+            target[path[-1]] = None
     from agent.auxiliary_task_config import _AUX_ROUTE_KEYS
     auxiliary = config.get('auxiliary') if isinstance(config.get('auxiliary'), dict) else {}
     for task in sorted({path[1] for path in dropped if path[0] == 'auxiliary' and len(path) > 2}, key=str):

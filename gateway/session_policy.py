@@ -193,6 +193,8 @@ class LocalSessionPolicy:
             pick = frozen.get('selection_profile')
             held = pick is not None and pick == list(profile_target(live)) and entry_serves(frozen, live)
             pinned = {'platform_toolsets', 'disabled_toolsets'} if 'toolsets' in request else set()
+            if self.source == 'bot_room':
+                pinned.add('disabled_toolsets')
             chosen = session_pinned(config, 'reasoning', 'reasoning' in request)
             pinned |= {'reasoning_effort', 'reasoning_overrides'} if chosen else set()
             pinned |= {'service_tier'} if 'service_tier' in request else set()
@@ -230,7 +232,8 @@ class LocalSessionPolicy:
         # Read ~8-10 times a turn on the event loop, and a frozen policy's config is a whole profile:
         # parse once per (immutable) policy; ``replace()`` builds a fresh instance with its own cache.
         return (json.loads(self.request_json).get('follow_profile_config') is True
-                or json.loads(self.config_json).get(FOLLOW_ADOPTED) is True)
+                or json.loads(self.config_json).get(FOLLOW_ADOPTED) is True
+                or self.source == 'bot_room')
 
     def read_profile(self, authority):
         """The owning profile's current config for a following session, else None; inside this policy's
@@ -689,6 +692,7 @@ def _extract_config_secrets(value, private, path=()):
     # not match a vendor prefix. Only the authority keeps their original values.
     from hermes_cli.config import _SECRET_CONFIG_KEYS
     from agent.credential_persistence import _is_secret_payload_key
+    from gateway.session_policy_credentials import _container_has_credentials
     containers = {'env', 'headers', 'extra_headers', 'docker_env', 'docker_extra_args',
                   'terminal_docker_env', 'terminal_docker_extra_args'}
     items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
@@ -700,7 +704,12 @@ def _extract_config_secrets(value, private, path=()):
             if private is None:
                 raise RuntimeStoreError('launch_credentials_unavailable')
             private[child_path] = child
-            value[key] = None
+            # A credential-bearing container is blanked (route classification reads None as a
+            # route secret); a non-credential one keeps only its keys, never its values.
+            if isinstance(child, dict) and key.lower() in containers and not _container_has_credentials(child):
+                value[key] = {k: None for k in child}
+            else:
+                value[key] = None
         else:
             _extract_config_secrets(child, private, child_path)
 

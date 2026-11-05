@@ -30,16 +30,58 @@ def _current_route(authority, live, old):
     from gateway.session_policy import profile_read_scope
     from hermes_cli.auth import AuthError
     with profile_read_scope(old, authority):
-        config = old.config(authority)
+        try:
+            config = old.config(authority)
+        except RuntimeStoreError as exc:
+            if exc.reason != 'launch_credentials_unavailable':
+                raise
+            config = old.config(authority, secrets=False)
         block = config.get('model') or {}
         try:
             model, runtime = authority.runner._resolve_session_agent_runtime(
                 source=live.source, session_key=live.route, fallback=False)
-        except AuthError:
+        except (AuthError, ValueError):
             return config, _Route(block.get('provider') or '', old.current_model(authority) or '',
                                   block.get('base_url') or '', '')
     return config, _Route(block.get('provider') or runtime.get('provider') or '', model or '',
                           runtime.get('base_url') or '', runtime.get('api_key') or '')
+
+
+def _old_route_exists(profile_config, frozen_config, current):
+    """Whether the session's old route is still configured in the owning profile. A removed provider
+    or changed model/endpoint is a dead route; a still-configured route whose secret was removed is
+    not, and /model must not silently restamp it keyless."""
+    from gateway.session_policy_credentials import _ABSENT, _defined
+    from hermes_cli.runtime_provider_custom import _entry_url, named_custom_provider_config_path
+    model = profile_config.get('model') if isinstance(profile_config.get('model'), dict) else {}
+    frozen_model = frozen_config.get('model') if isinstance(frozen_config.get('model'), dict) else {}
+    provider = str(current.provider or '').strip()
+    provider_norm = provider.lower()
+    if provider_norm in ('', 'auto'):
+        return (str(model.get('provider') or '').strip().lower() in ('', 'auto')
+                and (not current.model or str(model.get('default') or model.get('model') or '') == current.model))
+    if provider_norm == 'custom':
+        if str(model.get('provider') or '').strip().lower() != 'custom':
+            return False
+        old_url = str(frozen_model.get('base_url') or current.base_url or '').strip().rstrip('/')
+        new_url = str(model.get('base_url') or '').strip().rstrip('/')
+        return not old_url or old_url == new_url
+    path = named_custom_provider_config_path(provider, profile_config)
+    if path:
+        entry = _defined(profile_config, path)
+        if entry is _ABSENT or not isinstance(entry, dict):
+            return False
+        old_path = named_custom_provider_config_path(provider, frozen_config)
+        old_entry = _defined(frozen_config, old_path) if old_path else _ABSENT
+        old_url = str(_entry_url(old_entry) if isinstance(old_entry, dict) else current.base_url or '').strip().rstrip('/')
+        new_url = str(_entry_url(entry) or '').strip().rstrip('/')
+        return not old_url or old_url == new_url
+    from hermes_cli.providers import get_provider
+    if get_provider(provider, allow_network=False) is None:
+        return False
+    if str(model.get('provider') or '').strip().lower() != provider_norm:
+        return False
+    return not current.model or str(model.get('default') or model.get('model') or '') == current.model
 
 
 async def prepare_model(authority, live, payload, prepared):
@@ -68,7 +110,8 @@ async def prepare_model(authority, live, payload, prepared):
     refusal = await _selection_guard_refusal(authority, live, payload, prepared['snapshot'], current, result)
     if refusal is not None:
         return refusal
-    frozen = old.config()
+    frozen = old.config(secrets=False)
+    old_frozen = json.loads(json.dumps(frozen))
     # The committed selection freezes the ONE picked endpoint (its key stays a private secret).
     provider_secrets, retired, moved = ({}, (), {}) if old.follows_profile else _freeze_selected_provider(
         resolution, frozen, result.target_provider)
@@ -118,7 +161,18 @@ async def prepare_model(authority, live, payload, prepared):
         frozen['model'].pop('api_key_from', None)
     # Creation identity (request_json) remains immutable; runtime selection lives in the policy.
     policy = replace(old, model=result.new_model, config_json=json.dumps(frozen))
-    secrets = recover_config_secrets(authority, old) if old.config_secret_ref else {}
+    try:
+        secrets = recover_config_secrets(authority, old) if old.config_secret_ref else {}
+    except RuntimeStoreError as exc:
+        if exc.reason != 'launch_credentials_unavailable':
+            raise
+        from pathlib import Path
+        from gateway.session_local import load_profile_config
+        profile_config = await asyncio.to_thread(
+            lambda: load_profile_config(Path(authority.db.db_path).resolve().parent))
+        if _old_route_exists(profile_config, old_frozen, current):
+            raise
+        secrets = {}
     # The picked entry's private subtree is replaced whole: a key or header its current declaration
     # withdrew must not follow it to the new endpoint.
     # An unrelated entry the pick displaced carries its own secrets to its new index.
