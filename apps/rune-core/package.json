@@ -1,0 +1,11 @@
+{
+  "name": "@hermes/rune-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Event-sourced turn engine: append-only log, capability grants, exactly-once tools, pluggable model.",
+  "scripts": {
+    "test": "node --test",
+    "turn": "node src/cli.mjs"
+  }
+}
