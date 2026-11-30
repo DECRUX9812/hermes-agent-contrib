@@ -42,6 +42,12 @@ export function project(events) {
         t.state = 'tool';
         t.toolCalls.push({ callId: e.data.callId, tool: e.data.tool, args: e.data.args, state: 'requested' });
         break;
+      case 'tools.requested':
+        t.state = 'tool';
+        for (const c of e.data.calls || []) {
+          t.toolCalls.push({ callId: c.callId, tool: c.tool, args: c.args, state: 'requested' });
+        }
+        break;
       case 'tool.completed':
       case 'tool.failed':
       case 'tool.denied': {

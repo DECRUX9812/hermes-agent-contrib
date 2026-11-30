@@ -53,7 +53,7 @@ test('a full turn: model asks for the tool, then answers', async () => {
   assert.match(turn.toolCalls[0].output.text, /the answer is 42/);
   assert.deepEqual(
     log.of(turn.id).map((e) => e.type),
-    ['turn.requested', 'model.requested', 'model.responded', 'tool.requested',
+    ['turn.requested', 'model.requested', 'model.responded', 'tools.requested',
      'tool.completed', 'model.requested', 'model.responded', 'turn.completed'],
   );
 });
@@ -188,4 +188,175 @@ test('the log survives a torn final line', () => {
   const b = new EventLog(logPath);
   assert.equal(b.all().length, 1, 'the torn write is dropped, the good event survives');
   assert.equal(unfinished(b.all()).length, 1);
+});
+
+// ── parallel tool calls ─────────────────────────────────────────────────────────────────
+
+/** A tool that records when each call starts, so concurrency can be proven, not assumed. */
+function barrierTool(expected, { delays = {} } = {}) {
+  const starts = [];
+  let release;
+  const allStarted = new Promise((r) => { release = r; });
+  return {
+    starts,
+    tool: {
+      name: 'probe', description: 'probe', schema: { id: { type: 'string' } }, idempotent: true,
+      async run(args) {
+        starts.push(args.id);
+        if (starts.length >= expected) release();
+        await Promise.race([allStarted, new Promise((_, rej) => setTimeout(() => rej(new Error('calls did not overlap')), 1000))]);
+        const delay = delays[args.id] ?? 0;
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        return { id: args.id };
+      },
+    },
+  };
+}
+
+test('a batch runs concurrently, not one after another', async () => {
+  const { dir, logPath } = fixture();
+  const log = new EventLog(logPath);
+  const probe = barrierTool(3);
+
+  const engine = new RuneEngine({
+    log,
+    model: new ScriptedModel([
+      { kind: 'tools', calls: [
+        { tool: 'probe', args: { id: 'a' } },
+        { tool: 'probe', args: { id: 'b' } },
+        { tool: 'probe', args: { id: 'c' } },
+      ] },
+      { kind: 'answer', text: 'all three done' },
+    ]),
+    caps: new CapabilitySet([{ tool: 'probe', maxCalls: 3 }]),
+    tools: { probe: probe.tool },
+  });
+
+  const turn = await engine.run('probe everything');
+  assert.equal(turn.state, 'done', String(turn.error));
+  assert.deepEqual(probe.starts.sort(), ['a', 'b', 'c'], 'all three had started before any finished');
+  assert.deepEqual(turn.toolCalls.map((c) => c.state), ['completed', 'completed', 'completed']);
+  assert.equal(log.of(turn.id).filter((e) => e.type === 'tools.requested').length, 1, 'one event records the batch');
+});
+
+test('results are logged in decision order, whatever finishes first', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  const probe = barrierTool(3, { delays: { a: 40, b: 20, c: 0 } });
+
+  const engine = new RuneEngine({
+    log,
+    model: new ScriptedModel([
+      { kind: 'tools', calls: [
+        { tool: 'probe', args: { id: 'a' } },
+        { tool: 'probe', args: { id: 'b' } },
+        { tool: 'probe', args: { id: 'c' } },
+      ] },
+      { kind: 'answer', text: 'ok' },
+    ]),
+    caps: new CapabilitySet([{ tool: 'probe', maxCalls: 3 }]),
+    tools: { probe: probe.tool },
+  });
+
+  const turn = await engine.run('probe');
+  const completed = log.of(turn.id).filter((e) => e.type === 'tool.completed').map((e) => e.data.args.id);
+  assert.deepEqual(completed, ['a', 'b', 'c'], 'slowest call first in the log, because the model asked for it first');
+  assert.deepEqual(turn.toolCalls.map((c) => c.args.id), ['a', 'b', 'c']);
+});
+
+test('one denied call does not cancel its siblings', async () => {
+  const { dir, file, logPath } = fixture();
+  const log = new EventLog(logPath);
+  const engine = new RuneEngine({
+    log,
+    // the model asks for one legal read and one outside the grant
+    model: new ScriptedModel([
+      { kind: 'tools', calls: [
+        { tool: 'read_file', args: { path: file } },
+        { tool: 'read_file', args: { path: '/etc/passwd' } },
+      ] },
+      (call) => ({ kind: 'answer', text: `saw ${call} tool results` }),
+    ]),
+    caps: new CapabilitySet([{ tool: 'read_file', pathPrefix: dir, maxCalls: 2 }]),
+  });
+
+  const turn = await engine.run('read both');
+  assert.equal(turn.state, 'done');
+  assert.deepEqual(turn.toolCalls.map((c) => c.state), ['completed', 'denied']);
+  assert.match(turn.toolCalls[0].output.text, /the answer is 42/);
+});
+
+test('a batch interrupted after one call resumes only the missing ones', async () => {
+  const { dir, file, logPath } = fixture();
+  const log = new EventLog(logPath);
+  const turnId = randomUUID();
+  const [c1, c2, c3] = [randomUUID(), randomUUID(), randomUUID()];
+
+  log.append(turnId, 'turn.requested', { prompt: 'read three files' });
+  log.append(turnId, 'model.requested', {});
+  log.append(turnId, 'model.responded', { response: { kind: 'tools', calls: [
+    { tool: 'read_file', args: { path: file }, callId: c1 },
+    { tool: 'read_file', args: { path: file }, callId: c2 },
+    { tool: 'read_file', args: { path: file }, callId: c3 },
+  ] } });
+  log.append(turnId, 'tools.requested', { calls: [
+    { callId: c1, tool: 'read_file', args: { path: file } },
+    { callId: c2, tool: 'read_file', args: { path: file } },
+    { callId: c3, tool: 'read_file', args: { path: file } },
+  ] });
+  log.append(turnId, 'tool.completed', { callId: c1, tool: 'read_file', args: { path: file }, output: { text: 'cached' } });
+
+  let runs = 0;
+  const spy = { read_file: { name: 'read_file', description: 'spy', schema: {}, idempotent: true,
+    run: (a) => { runs += 1; return TOOLS.read_file.run(a); } } };
+
+  const engine = new RuneEngine({
+    log,
+    model: new ScriptedModel([{ kind: 'answer', text: 'resumed all three' }]),
+    caps: new CapabilitySet([{ tool: 'read_file', pathPrefix: dir, maxCalls: 3 }]),
+    tools: spy,
+  });
+
+  const turn = await engine.resume(turnId);
+  assert.equal(turn.state, 'done');
+  assert.equal(runs, 2, 'only the two calls without results were executed');
+  assert.equal(log.of(turnId).filter((e) => e.type === 'tool.completed').length, 3);
+  assert.equal(log.of(turnId).filter((e) => e.data?.callId === c1 && e.type === 'tool.completed').length, 1);
+});
+
+test('maxParallel bounds the fan-out', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  let live = 0;
+  let peak = 0;
+  const tool = { name: 'slow', description: 'slow', schema: {}, idempotent: true,
+    async run(args) {
+      live += 1; peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 15));
+      live -= 1;
+      return { id: args.id };
+    } };
+
+  const engine = new RuneEngine({
+    log, maxParallel: 2,
+    model: new ScriptedModel([
+      { kind: 'tools', calls: [1, 2, 3, 4, 5].map((i) => ({ tool: 'slow', args: { id: String(i) } })) },
+      { kind: 'answer', text: 'bounded' },
+    ]),
+    caps: new CapabilitySet([{ tool: 'slow', maxCalls: 5 }]),
+    tools: { slow: tool },
+  });
+
+  const turn = await engine.run('fan out');
+  assert.equal(turn.state, 'done');
+  assert.equal(peak, 2, `expected at most 2 concurrent calls, saw ${peak}`);
+  assert.equal(log.of(turn.id).filter((e) => e.type === 'tool.completed').length, 5);
+});
+
+test('parseDecision reads a batch, and a single call becomes a batch of one', () => {
+  const batch = parseDecision('{"kind":"tools","calls":[{"tool":"read_file","args":{"path":"/a"}},{"tool":"read_file","args":{"path":"/b"}}]}');
+  assert.equal(batch.kind, 'tools');
+  assert.equal(batch.calls.length, 2);
+  assert.equal(parseDecision('{"kind":"tool","tool":"read_file","args":{"path":"/a"}}').kind, 'tool');
+  assert.throws(() => parseDecision('{"kind":"tools","calls":[]}'), /usable call/);
 });

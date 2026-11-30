@@ -9,7 +9,8 @@
 
 const PROTOCOL = `You are the decision function of an agent runtime.
 Reply with ONE JSON object and nothing else.
-To call a tool: {"kind":"tool","tool":"<name>","args":{...}}
+To call one tool: {"kind":"tool","tool":"<name>","args":{...}}
+To call several at once (they run in parallel): {"kind":"tools","calls":[{"tool":"<name>","args":{...}}, ...]}
 To answer: {"kind":"answer","text":"<your answer>"}
 Available tools are listed in the user message. Never invent tool names or arguments.`;
 
@@ -31,6 +32,13 @@ export function parseDecision(text) {
   const end = raw.lastIndexOf('}');
   if (start === -1 || end === -1) throw new Error(`model did not return JSON: ${text.slice(0, 120)}`);
   const obj = JSON.parse(raw.slice(start, end + 1));
+  if (obj.kind === 'tools' || Array.isArray(obj.calls)) {
+    const calls = (obj.calls || [])
+      .filter((c) => c && c.tool)
+      .map((c) => ({ tool: String(c.tool), args: c.args || {} }));
+    if (!calls.length) throw new Error('tools decision without any usable call');
+    return { kind: 'tools', calls };
+  }
   if (obj.kind === 'tool') {
     if (!obj.tool) throw new Error('tool decision without a tool name');
     return { kind: 'tool', tool: String(obj.tool), args: obj.args || {} };

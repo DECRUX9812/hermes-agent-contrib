@@ -1,16 +1,18 @@
 # rune-core — the event-sourced turn engine
 
 The core the rest of the product can hang off. Not a rewrite of Hermes; a new engine with
-four properties the current runtime does not have, proven end to end with one tool and one
-model.
+five properties the current runtime does not have, proven end to end with one tool, one
+model, and now parallel calls.
 
 ```
-node --test                 # 10 tests, no dependencies
+cd apps/rune-core && node --test    # 16 tests, no dependencies
+# from the repo root use a glob: node --test 'apps/rune-core/test/*.test.mjs'
+# (node 22 resolves a bare directory argument as a module path and fails)
 node src/cli.mjs --model gateway --prompt "Read /tmp/rune-demo/secret.txt and reply with the passphrase only." \
   --allow /tmp/rune-demo --log /tmp/rune-demo/rune.jsonl
 ```
 
-## The four properties
+## The five properties
 
 **1. Event-sourced turns.** A turn is an append-only log; state is a fold over it. Every
 event is fsync'd before the caller sees it, and a torn final line is treated as a crash
@@ -29,11 +31,29 @@ it: tool name, path prefix, expiry, call budget. No grant → `tool.denied` in t
 model is told why. Consumed grants cannot be reused, and a path outside the prefix is
 refused even when the grant is live.
 
-**3. Exactly-once tool execution.** `tool.completed`/`failed`/`denied` ids are collected
+**3. Parallel tool calls.** A decision can ask for several tools at once
+(`{"kind":"tools","calls":[...]}`). The batch is one `tools.requested` event, the calls run
+concurrently with a bounded fan-out (`maxParallel`, default 4), and results are appended in
+**decision order, not completion order** — so replaying the log yields the same state every
+time. One denial or failure inside a batch never cancels its siblings; a batch interrupted
+after two of five calls resumes only the three without results.
+
+Live, real model, one batch:
+
+```
+ 1 turn.requested     4 tools.requested   read_file + read_file (batch of 2)
+ 2 model.requested    5 tool.completed    8 model.responded
+ 3 model.responded    6 tool.completed    9 turn.completed
+                      7 model.requested
+```
+
+Both codes read in parallel, answered in one line: `KITE-11 OTTER-22`.
+
+**4. Exactly-once tool execution.** `tool.completed`/`failed`/`denied` ids are collected
 before every execution, so a resume cannot run an effect twice — the test proves the
 interrupted tool runs once, not twice, across repeated resumes.
 
-**4. The model is an adapter.** `ScriptedModel` for deterministic tests; `GatewayModel`
+**5. The model is an adapter.** `ScriptedModel` for deterministic tests; `GatewayModel`
 drives a throwaway Hermes session over the gateway's own JSON-RPC (`session.create` +
 `prompt.submit` with a `submission_id`, polling the transcript). No provider credentials in
 this package, no vendor SDK, and the tokens are billed to whatever the gateway runs.
@@ -56,7 +76,14 @@ Durability and re-read; a full tool→answer turn; denial without a grant; expir
 out-of-scope and exhausted grants; crash mid-tool resuming exactly once; `resumeAll`
 skipping finished turns; the projection being a pure function of the log; a model failure
 terminating instead of hanging; `parseDecision` accepting fenced JSON and rejecting prose;
-and a torn final line being dropped while the good events survive.
+a torn final line being dropped while good events survive.
+
+Parallel specifically: **concurrency proven, not assumed** (a barrier tool that fails the
+test unless every call has started before any finishes), decision-order logging when the
+slowest call is first in the batch, one denial not cancelling siblings, a partially
+completed batch resuming only its missing calls, `maxParallel` capping the fan-out (peak
+concurrency measured), and batch parsing including a single call normalised to a batch of
+one.
 
 ## Proven live
 
@@ -70,7 +97,7 @@ Against the real gateway with `deepseek-v4.1-flash`, one tool call, no retries:
 
 ## Deliberately not built yet
 
-Multi-tool turns in parallel, streaming partials, retry/backoff policy per provider,
+Streaming partials, retry/backoff policy per provider,
 compaction of long transcripts, and the protocol bridge that lets the blob shell and cron
 speak this engine instead of the gateway's session RPC. Those are the next slices; this one
 had to be correct first.
