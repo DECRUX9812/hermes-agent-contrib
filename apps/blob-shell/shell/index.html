@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Hermes · blob shell</title>
+<style>
+  :root{
+    --ground:#0f1012; --paper:#15171b; --seam:#23262c;
+    --ink:#e8eaf0; --muted:#8a8f9b; --accent:#5b8aff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--ground);color:var(--ink);overflow:hidden;
+    font:13px/1.55 ui-sans-serif,-apple-system,Inter,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+  #scene{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #labels{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+  #html{position:fixed;inset:0;pointer-events:none;padding:0}
+  #html > *{pointer-events:auto}
+
+  /* the panels that live ON the blob surfaces */
+  .sheet{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0}
+  .head{display:flex;align-items:center;gap:10px;padding:14px 18px 10px;
+    font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .head b{color:var(--ink);letter-spacing:0;text-transform:none;font-size:13px;font-weight:600}
+  .body{flex:1;min-height:0;overflow:auto;padding:2px 20px 12px;scrollbar-width:thin}
+  .msg{max-width:70ch;margin:10px 0;color:#dfe3ec}
+  .msg.you{color:#aeb6c6}
+  .msg .who{display:block;font-size:11px;letter-spacing:.03em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+  .composer{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;
+    padding:9px 12px;color:var(--muted)}
+  .composer input{flex:1;background:none;border:0;outline:0;color:var(--ink);font:inherit}
+  .composer .hint{font-size:11px;opacity:.6}
+  .badge{position:fixed;right:14px;top:12px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+    color:#c9a227;border:1px solid #4a3d12;background:#1d1a0e;padding:3px 8px;border-radius:999px}
+  .ghost{position:fixed;border:1px dashed #2f3440;border-radius:16px;color:var(--muted);
+    font-size:11px;padding:8px 10px;background:#121418cc;backdrop-filter:blur(6px)}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<canvas id="labels"></canvas>
+
+<div id="html">
+  <!-- left dock surface -->
+  <div id="dockSheet" class="sheet" style="left:0;top:0;width:0"></div>
+  <!-- main surface -->
+  <div id="mainSheet" class="sheet">
+    <div class="head"><b>Blob shell</b><span>· every surface is one signed-distance field</span></div>
+    <div class="body" id="thread">
+      <div class="msg you"><span class="who">you</span>Turn all the surface on the desktop app into a blob.</div>
+      <div class="msg"><span class="who">hermes</span>Then the chrome stops being boxes. Panels are distance fields, so they merge when they belong together, stretch a neck when you peel one away, and pinch off into a floating surface. Drag the ⬢ blob at the bottom right of the composer — or drag any session pill out of the rail.</div>
+      <div class="msg you"><span class="who">you</span>So the whole app, not just a widget.</div>
+      <div class="msg"><span class="who">hermes</span>That is what this is: rail, transcript surface, composer, compute and status clusters are all in one scene. Nothing here is a bordered rectangle — the boxes you see are the negative space between blobs.</div>
+    </div>
+  </div>
+</div>
+
+<div class="badge">preview shell · not wired to gateway yet</div>
+<div class="ghost" id="ghost" style="display:none"></div>
+
+<script type="module">
+import { BlobScene, node } from '../blobkit/blobkit.js';
+
+const sceneEl = document.getElementById('scene');
+const labelEl = document.getElementById('labels');
+const mainSheet = document.getElementById('mainSheet');
+const dockSheet = document.getElementById('dockSheet');
+const thread = document.getElementById('thread');
+
+const S = { k: 26, fill: '#1b1f27', ink: '#dfe4ee' };
+const scene = new BlobScene(sceneEl, {
+  labels: labelEl, k: S.k, fill: S.fill, ink: S.ink, edge: 1.0,
+  onPinch(n, at) { popped(n, at); },
+});
+
+const sessions = ['Fix the left pane', 'Blob shell', 'Bot mode rules', 'Status bar fold', 'Mercury pass', 'Plugin audit'];
+let nodes = [];
+let poppedCard = null;
+
+function layout() {
+  const W = window.innerWidth, H = window.innerHeight;
+  const railW = Math.min(232, Math.max(180, W * 0.2));
+  const pad = 14;
+  const n = [];
+
+  // ── left rail: one mass with session pills merged into it ──────────────
+  const railX = pad + railW / 2, railTop = 92;
+  for (let i = 0; i < sessions.length; i++) {
+    n.push(node({
+      id: `s${i}`, x: railX, y: railTop + i * 34, w: railW - 26, h: 26, r: 12,
+      text: sessions[i], ink: i === 1 ? '#cfe0ff' : '#aeb6c6',
+    }));
+  }
+  // rail header blob + wordmark
+  n.push(node({ id: 'mark', x: railX, y: 40, w: railW - 26, h: 30, r: 15, text: 'HERMES', drag: false, ink: '#e8eaf0' }));
+
+  // ── main surface: one big rounded field ───────────────────────────────
+  const mainX = pad + railW + 12 + (W - (pad * 2 + railW + 12)) / 2;
+  const mainW = W - (pad * 2 + railW + 12);
+  const mainTop = 54, mainBottom = H - 132;
+  n.push(node({
+    id: 'main', x: mainX, y: (mainTop + mainBottom) / 2,
+    w: mainW, h: mainBottom - mainTop, r: 26, drag: false, ink: null,
+    wobble: { amp: 2.2, speed: 0.55, freq: 2.4 },
+  }));
+
+  // ── composer: a wide pill, merged with the compute blob ───────────────
+  const compW = Math.min(760, mainW - 40);
+  const compX = mainX, compY = H - 56;
+  n.push(node({ id: 'composer', x: compX, y: compY, w: compW, h: 40, r: 20, drag: false, ink: null }));
+  // the compute blob sits half-merged into the composer's right shoulder
+  const compute = node({ id: 'compute', kind: 'circle', x: compX + compW / 2 - 2, y: compY, r: 15, text: '⬢', ink: '#cfe0ff',
+    wobble: { amp: 1.1, speed: 1.9, freq: 3.4 } });
+  n.push(compute);
+
+  // ── status cluster, merged into one mass at the very bottom ───────────
+  const chips = [['8 bots', 74], ['70% wk', 70], ['4h 12m', 68], ['synced', 64]];
+  let cx = W - pad - 8;
+  for (let i = chips.length - 1; i >= 0; i--) {
+    const [t, w] = chips[i];
+    cx -= w / 2;
+    n.push(node({ id: `st${i}`, x: cx, y: compY, w, h: 22, r: 11, text: t, ink: '#9aa3b4' }));
+    cx -= w / 2 + 6;
+  }
+
+  // keep a popped card in the scene so it reads as its own blob
+  if (poppedCard) n.push(poppedCard);
+  nodes = n;
+  scene.setNodes(nodes);
+
+  // HTML sits inside the blob surfaces
+  const railSheetW = railW - 26;
+  dockSheet.style.cssText = `left:${pad}px;top:${railTop - 60}px;width:${railSheetW}px;height:0`;
+  mainSheet.style.cssText = `left:${mainX - mainW / 2 + 26}px;top:${mainTop + 8}px;
+    width:${mainW - 52}px;height:${mainBottom - mainTop - 20}px`;
+  placeComposer(compX, compY, compW);
+}
+
+let compEl = null;
+function placeComposer(cx, cy, w) {
+  if (!compEl) {
+    compEl = document.createElement('div');
+    compEl.className = 'composer';
+    compEl.innerHTML = '<input placeholder="Message Hermes…" /><span class="hint">⏎ send</span>';
+    document.getElementById('html').appendChild(compEl);
+  }
+  compEl.style.cssText = `position:fixed;left:${cx - w / 2 + 16}px;top:${cy - 14}px;width:${w - 32}px;
+    display:flex;align-items:center;gap:10px;padding:0;color:var(--muted)`;
+}
+
+function popped(n, at) {
+  const ghost = document.getElementById('ghost');
+  ghost.style.display = 'block';
+  ghost.style.left = `${at.x + 14}px`;
+  ghost.style.top = `${Math.max(8, at.y - 60)}px`;
+  ghost.textContent = `pulled out “${n.text}” — this is where a floating surface opens`;
+  clearTimeout(poppedCard._t);
+  poppedCard = node({ id: 'popped', kind: 'circle', x: at.x + 60, y: at.y - 30, r: 22, drag: true, text: '' });
+  poppedCard._t = setTimeout(() => {
+    ghost.style.display = 'none';
+    poppedCard = null;
+    layout();
+  }, 2200);
+  layout();
+}
+
+addEventListener('resize', layout);
+layout();
+window.__blob = { scene, get nodes() { return nodes; } };
+</script>
+</body>
+</html>

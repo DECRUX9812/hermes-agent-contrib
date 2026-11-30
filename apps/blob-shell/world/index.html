@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Hermes World — blob renderer</title>
+<style>
+  html,body{margin:0;height:100%;background:#07080b;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #cap{position:fixed;left:18px;bottom:16px;color:#8b93a3;font:11.5px/1.5 ui-sans-serif,Inter,sans-serif;
+    letter-spacing:.02em;pointer-events:none}
+  #cap b{color:#eef1f6;font-weight:600}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="cap"><b>Hermes World</b> — raymarched metaballs, GGX + environment light, no textures</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio * 1.8, 2.6));   // supersample the silhouette
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;   // the shader tone-maps itself
+
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+const uniforms = {
+  uTime:     { value: 0 },
+  uRes:      { value: new THREE.Vector2(innerWidth, innerHeight) },
+  uMood:     { value: new THREE.Vector3(0.62, 0.55, 1.0) },  // valence, arousal, energy → colour + motion
+};
+
+const vert = /* glsl */`
+  void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+
+const frag = /* glsl */`
+precision highp float;
+
+uniform float uTime;
+uniform vec2  uRes;
+uniform vec3  uMood;
+
+const int   NB   = 6;
+const float K    = 0.55;          // smooth-min radius: how much the blobs fuse
+const float FAR  = 40.0;
+
+/* ── scene description ────────────────────────────────────────────────
+   Six balls on tilted orbits. The smooth-min union of their SDFs is one
+   creature that stretches and pinches as the orbits drift — no mesh,
+   no marching cubes, just distance. */
+vec4 shapeData(float t, int i) {
+  float a = t * 0.34 + float(i) * 1.047;
+  float r = 1.05 + 0.32 * sin(t * 0.27 + float(i) * 0.8);
+  float y = 0.42 * sin(t * 0.41 + float(i) * 1.7);
+  vec3 p = vec3(cos(a) * r, y, sin(a) * r * 0.78);
+  float rad = 0.52 + 0.13 * sin(t * 0.6 + float(i) * 2.1);
+  return vec4(p, rad);
+}
+
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float map(vec3 p, out float warmth) {
+  float d = 1e5;
+  warmth = 0.0;
+  for (int i = 0; i < NB; i++) {
+    vec4 s = shapeData(uTime, i);
+    // squash the ball slightly toward the ground: it has weight
+    vec3 q = p - s.xyz;
+    q.y *= 1.12;
+    float di = length(q) - s.w;
+    d = (i == 0) ? di : smin(d, di, K);
+  }
+  // the floor: a plane the creature rests on
+  float floorD = p.y + 1.18;
+  d = smin(d, floorD, 0.10);
+  warmth = clamp(1.0 - abs(p.y + 1.18) * 0.6, 0.0, 1.0) * 0.0;
+  return d;
+}
+
+vec3 normalAt(vec3 p) {
+  float w;
+  const float e = 0.0018;
+  vec2 h = vec2(e, 0.0);
+  return normalize(vec3(
+    map(p + h.xyy, w) - map(p - h.xyy, w),
+    map(p + h.yxy, w) - map(p - h.yxy, w),
+    map(p + h.yyx, w) - map(p - h.yyx, w)
+  ));
+}
+
+float softShadow(vec3 ro, vec3 rd) {
+  float res = 1.0, t = 0.06, w;
+  for (int i = 0; i < 20; i++) {
+    float h = map(ro + rd * t, w);
+    res = min(res, 9.0 * h / t);
+    t += clamp(h, 0.04, 0.5);
+    if (res < 0.01 || t > 8.0) break;
+  }
+  return clamp(res, 0.0, 1.0);
+}
+
+float ao(vec3 p, vec3 n) {
+  float occ = 0.0, sca = 1.0, w;
+  for (int i = 0; i < 5; i++) {
+    float h = 0.02 + 0.14 * float(i);
+    occ += (h - map(p + n * h, w)) * sca;
+    sca *= 0.82;
+  }
+  return clamp(1.0 - 1.9 * occ, 0.0, 1.0);
+}
+
+/* a soft studio environment: warm key above-right, cool fill left, dark ground */
+vec3 envColor(vec3 rd) {
+  float up = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 top = vec3(0.62, 0.70, 0.86);      // cool sky
+  vec3 hor = vec3(0.30, 0.32, 0.38);
+  vec3 gnd = vec3(0.045, 0.05, 0.065);
+  vec3 c = mix(gnd, hor, smoothstep(-0.08, 0.78, up));
+  c = mix(c, top, smoothstep(0.5, 1.0, up));
+  float key = pow(max(dot(rd, normalize(vec3(0.55, 0.75, 0.32))), 0.0), 12.0);
+  c += vec3(1.0, 0.86, 0.68) * key * 1.5;                       // warm window
+  float fill = pow(max(dot(rd, normalize(vec3(-0.72, 0.28, 0.42))), 0.0), 6.0);
+  c += vec3(0.55, 0.70, 1.0) * fill * 0.5;                      // cool bounce
+  return c;
+}
+
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  vec3 ro = vec3(0.0, 1.15, 5.2);
+  vec3 ta = vec3(0.0, 0.05, 0.0);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(vec3(0.0, 1.0, 0.0), ww));
+  vec3 vv = cross(ww, uu);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.65 * ww);
+
+  // background: the room, slightly out of focus
+  vec3 col = envColor(rd) * 0.55;
+  col += vec3(0.10, 0.16, 0.28) * pow(max(dot(rd, normalize(vec3(0.0, -1.0, 0.2))), 0.0), 4.0) * 0.5;
+  col = mix(col, vec3(0.02, 0.025, 0.035), smoothstep(0.0, -0.5, rd.y));
+  col = mix(col, vec3(0.055, 0.065, 0.085), smoothstep(2.0, 16.0, 1.0 / max(abs(rd.y), 0.02)) * 0.0);
+
+  float t = 0.0, w;
+  bool hit = false;
+  float tPrev = 0.0;
+  for (int i = 0; i < 220; i++) {
+    vec3 p = ro + rd * t;
+    float d = map(p, w);
+    if (d < 0.0012) { hit = true; break; }
+    tPrev = t;
+    t += max(d * 0.85, 0.0012);
+    if (t > FAR) break;
+  }
+  if (hit) {                       // two bisections: the silhouette stops stepping
+    for (int k = 0; k < 2; k++) {
+      float mid = 0.5 * (tPrev + t);
+      float dm = map(ro + rd * mid, w);
+      if (dm < 0.0) t = mid; else tPrev = mid;
+    }
+  }
+
+  if (hit) {
+    vec3 p = ro + rd * t;
+    vec3 n = normalAt(p);
+    vec3 v = -rd;
+
+    // the creature is a translucent gel: colour comes from mood + thickness
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    vec3 base = mix(vec3(0.10, 0.16, 0.30), uMood, 0.45);
+    vec3 tint = mix(base, vec3(0.62, 0.80, 1.0), fres * 0.8);
+
+    // three lights, all soft
+    vec3 keyDir  = normalize(vec3(0.55, 0.75, 0.35));
+    vec3 fillDir = normalize(vec3(-0.70, 0.25, 0.45));
+    vec3 rimDir  = normalize(vec3(-0.10, 0.30, -0.95));
+
+    float sh = softShadow(p + n * 0.02, keyDir);
+    float occ = ao(p, n);
+
+    float nk = max(dot(n, keyDir), 0.0);
+    float nf = max(dot(n, fillDir), 0.0);
+    float nr = max(dot(n, rimDir), 0.0);
+
+    vec3 keyLight  = vec3(1.0, 0.90, 0.78) * 2.2;
+    vec3 fillLight = vec3(0.42, 0.58, 1.0) * 0.55;
+    vec3 rimLight  = vec3(0.80, 0.90, 1.0) * 1.1;
+
+    vec3 lit = tint * (keyLight * nk * sh + fillLight * nf * occ + rimLight * nr * 0.6);
+
+    // GGX specular, roughness from a cheap fbm of the normal
+    float rough = 0.22 + 0.10 * sin(dot(n, vec3(9.0, 7.0, 5.0)));
+    vec3 hvec = normalize(keyDir + v);
+    float a2 = rough * rough * rough * rough;
+    float ndh = max(dot(n, hvec), 0.0);
+    float dgg = a2 / (3.14159 * pow(ndh * ndh * (a2 - 1.0) + 1.0, 2.0));
+    float f5 = pow(1.0 - max(dot(n, keyDir), 0.0), 5.0);
+    vec3 fresnel = vec3(0.04) + (1.0 - 0.04) * f5;
+    vec3 spec = keyLight * dgg * fresnel * sh * 0.35;
+
+    // reflection of the room, blurred by roughness
+    vec3 refl = reflect(rd, n);
+    vec3 rcol = envColor(refl);
+    vec3 reflection = rcol * (1.0 - rough) * (0.35 + 0.65 * fres);
+
+    // transmission: light bleeding through the gel from behind
+    float back = max(dot(-n, keyDir), 0.0);
+    float thick = 1.0 - occ;                              // thicker where less ambient reaches
+vec3 trans = tint * vec3(1.0, 0.82, 0.66) * pow(back, 1.6) * (0.35 + 0.9 * thick);
+
+    col = lit + spec + reflection + trans;
+    col *= mix(0.35, 1.0, occ);
+    col = mix(col, col * vec3(1.0, 0.98, 0.96), 0.5);
+  }
+
+  float vign = 1.0 - 0.28 * dot(uv, uv);
+  col *= vign;
+  col = aces(col * 1.05);
+  col = pow(col, vec3(1.0 / 2.2));
+
+  // no grain: on a dark silhouette it reads as a dotted contour, and ACES has already
+  // shaped the gradients enough that banding is not the problem here
+
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const quad = new THREE.Mesh(
+  new THREE.PlaneGeometry(2, 2),
+  new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms }),
+);
+scene.add(quad);
+scene.add(camera);
+
+let t0 = performance.now();
+const clock = { get t() { return (performance.now() - t0) / 1000; } };
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  uniforms.uRes.value.set(w * Math.min(devicePixelRatio, 2), h * Math.min(devicePixelRatio, 2));
+}
+addEventListener('resize', resize);
+resize();
+
+function frame() {
+  uniforms.uTime.value = clock.t;
+  // the creature's colour breathes with its mood vector
+  const m = uniforms.uMood.value;
+  m.x = 0.62 + 0.06 * Math.sin(clock.t * 0.4);
+  m.y = 0.55 + 0.05 * Math.cos(clock.t * 0.31);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.__world = { renderer, uniforms, THREE };
+</script>
+</body>
+</html>

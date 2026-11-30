@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Hermes — blob desktop</title>
+<style>
+  :root{
+    --ink:#f0f3f8; --ink-2:#ccd3de; --muted:#9aa2b1; --faint:#78808f;
+    --accent:#7aa2ff; --accent-soft:rgba(122,162,255,.14);
+    --ground:#08090c;
+  }
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased}
+  html,body{margin:0;height:100%;overflow:hidden;background:
+    radial-gradient(1400px 800px at 20% -15%, #101319 0%, var(--ground) 60%);
+    color:var(--ink);font:13px/1.65 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #labels{pointer-events:none}
+  #ui{position:fixed;inset:0;pointer-events:none}
+  #ui > *{pointer-events:auto}
+
+  /* ── menu bar ─────────────────────────────────────────────── */
+  #menubar{position:absolute;left:0;right:0;top:0;height:30px;display:flex;align-items:center;
+    gap:20px;padding:0 20px;font-size:11.5px;color:#8f97a6;letter-spacing:.015em;
+    background:linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,0));
+    border-bottom:1px solid rgba(255,255,255,.045)}
+  #menubar b{color:var(--ink);font-weight:600;letter-spacing:.01em}
+  #menubar .sp{margin-left:auto}
+  #menubar .state{display:flex;align-items:center;gap:6px}
+  #menubar .dot{width:6px;height:6px;border-radius:50%;background:#4d7ef7;box-shadow:0 0 0 3px rgba(122,162,255,.12)}
+
+  /* ── windows ──────────────────────────────────────────────── */
+  .win{display:flex;flex-direction:column;overflow:hidden;border-radius:16px;
+    font-size:12.5px;color:var(--ink-2);
+    box-shadow:0 26px 64px -24px rgba(0,0,0,.85), 0 2px 0 rgba(255,255,255,.045) inset;
+    animation:pop .26s cubic-bezier(.2,.85,.3,1)}
+  @keyframes pop{from{opacity:0;transform:translateY(6px) scale(.99)}to{opacity:1;transform:none}}
+  .winbar{height:36px;display:flex;align-items:center;gap:9px;padding:0 13px;cursor:grab;
+    color:#aab3c2;font-size:11.5px;user-select:none;flex:none;
+    background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,0));
+    border-bottom:1px solid rgba(255,255,255,.055);
+    backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2)}
+  .winbar b{color:var(--ink);font-weight:600;font-size:12px}
+  .winbar .meta{color:#7d8595;font-size:10.5px}
+  .winbar .sp{margin-left:auto}
+  .winbar button{width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:#9aa3b2;
+    font-size:13px;line-height:1;cursor:pointer;display:grid;place-items:center}
+  .winbar button:hover{background:#252b35;color:var(--ink)}
+  .winbody{flex:1;min-height:0;overflow:auto;padding:2px 16px 14px;scrollbar-width:thin}
+  .winbody::-webkit-scrollbar{width:8px}
+  .winbody::-webkit-scrollbar-thumb{background:#262c37;border-radius:99px}
+
+  .split{display:flex;gap:0;padding:0}
+  .col{min-width:0;overflow:auto;padding:6px 14px 14px}
+  .sessions{width:190px;border-right:1px solid #1d222b}
+  .lab{font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;color:var(--faint);padding:6px 0 8px}
+  .srow{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:7px;color:#b9c1cf;
+    font-size:12px;overflow:hidden;white-space:nowrap}
+  .srow span{overflow:hidden;text-overflow:ellipsis}
+  .srow i{margin-left:auto;font-style:normal;color:#8b93a3;font-size:10.5px}
+  .srow.on{background:var(--accent-soft);color:#eaf0ff}
+  .thread{flex:1;display:flex;flex-direction:column;min-height:0}
+  .turn{margin:8px 0;max-width:60ch}
+  .turn span{display:block;font-size:9.5px;letter-spacing:.10em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
+  .turn.you{color:#aeb6c6}
+  .composer{display:flex;align-items:center;gap:8px;margin:6px auto 0;padding:11px 14px;width:100%;max-width:min(70ch,86%);
+    border-radius:12px;background:linear-gradient(180deg,#1b222c,#161b22);color:#8b93a3;
+    box-shadow:inset 0 0 0 1px #262e3a, 0 6px 18px -12px rgba(0,0,0,.9)}
+  .composer:focus-within{box-shadow:inset 0 0 0 1px #38507a, 0 6px 20px -12px rgba(0,0,0,.9)}
+  .composer input{flex:1;background:none;border:0;outline:0;color:var(--ink);font:inherit}
+
+  .term{flex:1;margin:0;padding:12px 16px;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:#c9d2e2;background:#0f1319;border-radius:0 0 12px 12px}
+  .term .cursor{color:var(--accent)}
+
+  .tree{display:flex;flex-direction:column;gap:2px}
+  .node{display:flex;padding:6px 10px;border-radius:8px;color:var(--ink-2)}
+  .node i{margin-left:auto;font-style:normal;color:var(--faint);font-size:10.5px}
+  .node.dir{color:#dfe6f3;font-weight:600}
+  .node.file{padding-left:24px}
+  .node:hover{background:#1c212a}
+
+  .posture{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding-top:10px}
+  .kpi{background:#171b22;border-radius:10px;padding:10px 12px}
+  .kpi b{display:block;font-size:19px;color:var(--ink);font-weight:600}
+  .kpi span{font-size:10.5px;color:var(--faint);letter-spacing:.02em}
+  table{grid-column:1/-1;width:100%;border-collapse:collapse;margin-top:6px}
+  th{text-align:left;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:#8b93a3;
+    padding:6px 8px;font-weight:500}
+  td{padding:7px 8px;border-top:1px solid #1c212a;font-size:12px}
+  .ok{color:#6fbf8f}.warn{color:#d8b871}
+  .foot{grid-column:1/-1;margin:10px 0 0;font-size:10.5px;color:#7d8595}
+
+  .cols{display:flex;gap:10px;padding-top:10px}
+  .kcol{flex:1;background:#151920;border-radius:10px;padding:10px}
+  .kcol h4{margin:0 0 8px;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:500}
+  .k{background:#1b2028;border-radius:8px;padding:7px 9px;margin-bottom:6px;font-size:11.5px;color:var(--ink-2)}
+
+  /* ── live chat window ─────────────────────────────────────── */
+  .chatbody{padding:0;display:flex;min-height:0;overflow:hidden}
+  .chatwrap{display:flex;flex:1;min-width:0;min-height:0}
+  .chatside{width:198px;flex:none;display:flex;flex-direction:column;min-height:0;
+    border-right:1px solid #1e232c;padding:6px 8px 10px;gap:2px}
+  .chatfilter{margin:0 2px 6px;height:26px;border-radius:8px;border:1px solid #232a34;
+    background:#141920;color:var(--ink-2);font:11.5px/1 ui-sans-serif,Inter,sans-serif;padding:0 9px;outline:none}
+  .chatfilter:focus{border-color:#33507d;background:#161c25}
+  .grouphead{font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;color:#5f6773;
+    padding:9px 8px 4px}
+  .chatlist{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:1px}
+  .chatmain{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;padding:0 28px}
+  .chathead{display:flex;align-items:center;gap:8px;padding:10px 2px 8px;flex:none;
+    max-width:min(70ch,86%);width:100%;margin:0 auto}
+  .chathead b{font-size:12px;color:var(--ink);font-weight:600;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .chatstate{margin-left:auto;font-size:9.5px;letter-spacing:.10em;text-transform:uppercase;color:#8b93a3}
+  .chatstate[data-state=live]{color:#6fbf8f}
+  .chatstate[data-state=busy]{color:#d8b871}
+  .chatstate[data-state=down]{color:#cf7a5c}
+  .chatthread{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 2px 12px;
+    display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
+  *::-webkit-scrollbar{width:8px;height:8px}
+  *::-webkit-scrollbar-thumb{background:#2a313d;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+  *::-webkit-scrollbar-track{background:transparent}
+  .chatthread::-webkit-scrollbar,.chatlist::-webkit-scrollbar{width:7px}
+  .chatthread::-webkit-scrollbar-thumb,.chatlist::-webkit-scrollbar-thumb{
+    background:#2a313d;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+  .chatthread::-webkit-scrollbar-track,.chatlist::-webkit-scrollbar-track{background:transparent}
+  .chatthread .turn{margin:18px 0;max-width:min(70ch,86%);margin-left:auto;margin-right:auto;width:100%;min-width:0}
+  .chatthread .emptybox{margin:8px auto;max-width:min(70ch,86%);width:100%}
+  .starters{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .starter{border:1px solid #262d38;background:#171c24;color:#b6becc;border-radius:999px;
+    padding:5px 11px;font:11.5px/1 ui-sans-serif,Inter,sans-serif;cursor:pointer}
+  .starter:hover{background:#1d232c;color:#e6ecf6;border-color:#313947}
+  .chatthread .turnhead{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+  .chatthread .turnhead .av{width:20px;height:20px;border-radius:50%;flex:none;display:grid;place-items:center;
+    font-size:10px;font-weight:700;color:#0b0d11;letter-spacing:0;
+    background:linear-gradient(160deg,#a7c1ff,#5d84e8);text-transform:none}
+  .chatthread .turn.you .turnhead .av{background:#242b36;color:#a8b1c0}
+  .chatthread .turnhead b{font-size:11.5px;font-weight:600;color:#dfe5ef;text-transform:none;letter-spacing:0}
+  .chatthread .turnhead .when{font-style:normal;font-size:10px;color:#6f7787;margin-left:auto}
+  .turnbody{position:relative}
+  .turnbody.clamped{max-height:13em;overflow:hidden}
+  .turnbody.clamped::after{content:'';position:absolute;left:0;right:0;bottom:0;height:3.6em;
+    background:linear-gradient(180deg, rgba(17,20,25,0), rgba(17,20,25,.92));pointer-events:none}
+  .turnmore{margin-top:2px;align-self:flex-start;border:0;background:none;color:#8fa8d8;
+    padding:2px 0;font:11.5px/1.4 ui-sans-serif,Inter,sans-serif;cursor:pointer;text-align:left}
+  .turnmore:hover{color:#cfe0ff;text-decoration:underline}
+  .turnmore:hover{background:#1d242e;color:#e6ecf6;border-color:#313a48}
+  .noticeline{padding:4px 0;max-width:min(70ch,86%);margin:0 auto;width:100%}
+  .noticeline i{font-style:normal;font-size:10.5px;color:#66707f;letter-spacing:.01em}
+  .chatthread .turn.you{color:#a9b2c1}
+  .chatthread .turn + .turn{border-top:1px solid rgba(255,255,255,.035);padding-top:10px}
+  .chatthread strong{color:#eef1f6;font-weight:600}
+  .chatthread code{font:11.5px/1.5 ui-monospace,Menlo,monospace;background:#1a2028;border:1px solid #242c37;border-radius:5px;padding:1px 5px;color:#cfd8e6}
+  .chatthread p{margin:0 0 7px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.7;color:#cbd2de}
+  .chatStatus{font-size:10.5px;color:#8b93a3;padding:4px 2px 0}
+  .chatError{font-size:11.5px;color:#e0a08a;background:#241a17;border:1px solid #3a2620;
+    border-radius:8px;padding:8px 10px;margin:8px 0}
+  .empty{color:#727a8a;font-size:11.5px;padding:10px 4px}
+  .sendbtn{width:30px;height:30px;flex:none;border:0;border-radius:10px;cursor:pointer;
+    background:linear-gradient(180deg,#3f63a8,#2c4a80);color:#eaf1ff;font-size:14px;line-height:1;
+    box-shadow:0 4px 12px -6px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.16)}
+  .sendbtn:hover{background:linear-gradient(180deg,#4a72bd,#33558f)}
+  .newbtn{width:22px;height:22px;flex:none;border:0;border-radius:7px;cursor:pointer;
+    background:transparent;color:#8b93a3;font-size:13px;line-height:1;display:grid;place-items:center}
+  .newbtn:hover{background:#252b35;color:var(--ink)}
+  .moodchip{font-size:12px;line-height:1;margin-left:2px;cursor:default;transition:color .3s}
+  .moodchip[data-face=bright]{text-shadow:0 0 8px rgba(143,208,255,.45)}
+  .moodchip[data-face=curious]{text-shadow:0 0 8px rgba(157,184,255,.35)}
+  .moodchip[data-face=tired]{opacity:.6}
+  .moodchip[data-face=prickly]{opacity:.85}
+  .chatlist .run{color:#7aa2ff}
+
+  /* ── world window ─────────────────────────────────────────── */
+  .worldbody{padding:0;position:relative;overflow:hidden;border-radius:0 0 12px 12px;
+    background:radial-gradient(120% 120% at 30% 0%, #10141c 0%, #080a0e 70%)}
+  .worldcanvas{display:block;width:100%;height:100%}
+  .worldcap{position:absolute;left:14px;bottom:11px;right:14px;font-size:11px;color:#9aa3b4;
+    letter-spacing:.03em;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.9)}
+
+  /* ── dock ─────────────────────────────────────────────────── */
+  #dock .dockicon{width:60px;height:52px;border:0;border-radius:14px;background:transparent;
+    color:#e6ecf6;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:3px;padding:0;transition:transform .16s cubic-bezier(.2,.9,.3,1), box-shadow .16s, background .16s}
+  #dock .dockglyph{font-size:17px;line-height:1;text-shadow:0 1px 6px rgba(0,0,0,.65)}
+  #dock .docklabel{font-size:9.5px;line-height:1;letter-spacing:.03em;color:#98a1b1;
+    transition:color .16s, opacity .16s}
+  #dock .dockicon:hover .docklabel{color:#eef1f6}
+  #dock .dockicon.running .docklabel{color:#cfd9ea}
+  #dock .dockicon:hover{transform:translateY(-3px) scale(1.10);color:#fff;
+    background:radial-gradient(120% 120% at 50% 0%, rgba(255,255,255,.14), rgba(255,255,255,0) 70%);
+    box-shadow:0 10px 22px -10px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.07) inset}
+  #dock .dockicon:active{transform:translateY(-1px) scale(1.02)}
+  #dock .dockicon.running{background:rgba(122,162,255,.10);
+    box-shadow:inset 0 0 0 1px rgba(122,162,255,.20)}
+  #dock .dockicon.running::after{content:'';position:absolute;bottom:5px;width:4px;height:4px;
+    border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(122,162,255,.8)}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<canvas id="labels"></canvas>
+<div id="ui">
+  <div id="menubar">
+    <b>Hermes</b><span>Sessions</span><span>Windows</span><span>Security</span>
+    <span class="sp"></span>
+    <span class="state"><span class="dot" id="conn"></span><span id="conntext">Starting up…</span></span>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import { BlobScene } from '../blobkit/blobkit.js';
+import { Desktop } from '../blobkit/desktop.js';
+import { Gateway } from '../blobkit/gateway.js';
+
+const scene = new BlobScene(document.getElementById('scene'), {
+  labels: document.getElementById('labels'),
+  k: 20,
+  blur: 9,
+});
+
+const gateway = new Gateway();
+const desk = new Desktop({
+  scene,
+  labels: document.getElementById('labels'),
+  ui: document.getElementById('ui'),
+  gateway,
+  // sessions this shell creates run on deepseek, not the profile default
+  model: { model: 'deepseek-v4.1-flash', provider: 'opencode-go' },
+});
+
+// the badge is gone: this line reports the real socket, live
+const connDot = document.getElementById('conn');
+const connText = document.getElementById('conntext');
+gateway.on((evt) => {
+  if (evt.type !== 'conn') return;
+  const live = evt.state === 'live';
+  connDot.style.background = live ? '#4d7ef7' : '#c2603f';
+  connDot.style.boxShadow = live ? '0 0 0 3px rgba(122,162,255,.12)' : '0 0 0 3px rgba(194,96,63,.12)';
+  // human copy: what it means for you, not the transport's name for it
+  connText.textContent = live ? 'Connected'
+    : evt.state === 'connecting' ? 'Connecting…'
+      : 'Offline — retrying';
+  connText.title = live
+    ? `Connected to your Hermes gateway (profile: ${gateway.profile || 'default'})`
+    : 'No connection to the gateway; sends will not go through';
+});
+gateway.connect().catch(() => {});
+
+// boot into the world alone: it is the stage, not a card next to two others.
+// ?world=off keeps the heavy scene out (shell work, low-power GPUs, screenshots).
+const wantsWorld = !/[?&]world=off/.test(location.search);
+if (wantsWorld) desk.open('world'); else desk.open('chat');
+
+window.__desk = desk;
+window.__gw = gateway;
+window.__blob = { scene };
+</script>
+</body>
+</html>
