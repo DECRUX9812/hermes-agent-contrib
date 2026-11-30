@@ -18,36 +18,78 @@ To answer: {"kind":"answer","text":"<your answer>"}
 Available tools are listed in the user message. Never invent tool names or arguments.`;
 
 /**
- * Reassembles the gateway's message.delta frames into text.
- * Frames carry an absolute `offset`, so a duplicate or a gap is detectable instead of
- * silently duplicated into the answer.
+ * Reassembles provider frames into text, resolving the chunk semantics explicitly:
+ *
+ *   delta       frames carry an absolute `offset` (Hermes: verified, 1..13 frames/turn)
+ *   cumulative  frames carry the whole text so far, no offset ("One", "One Two", ...)
+ *   unknown     no offset and not recognisably cumulative — assembled, never authoritative
+ *
+ * Replays contribute nothing: an offset already passed yields only its new tail, and a
+ * frame that is a prefix of what we already hold is a rewind, not more text.
  */
 export class DeltaAssembler {
-  constructor() { this.text = ''; this.frames = 0; this.duplicates = 0; this.gaps = 0; }
+  constructor() {
+    this.text = '';
+    this.mode = null;          // null | 'delta' | 'cumulative' | 'unknown'
+    this.frames = 0;
+    this.duplicates = 0;
+    this.gaps = 0;
+  }
 
-  /** @returns {{chunk: string, kind: 'chunk'|'duplicate'|'gap-resync'}} */
-  push({ offset, text }) {
-    const chunk = String(text ?? '');
-    if (!chunk) return { chunk: '', kind: 'duplicate' };
-    if (typeof offset !== 'number') {                     // no offset: trust the frame
-      this.text += chunk; this.frames += 1;
-      return { chunk, kind: 'chunk' };
+  /** @returns {{chunk: string, kind: 'chunk'|'duplicate'|'replay'|'overlap'|'gap-resync'}} */
+  push({ offset, text } = {}) {
+    const incoming = String(text ?? '');
+    if (!incoming) { this.duplicates += 1; return { chunk: '', kind: 'duplicate' }; }
+    this.frames += 1;
+
+    if (typeof offset === 'number') {
+      this.mode = this.mode || 'delta';
+      const known = this.text.length;
+      if (offset === known) { this.text += incoming; return { chunk: incoming, kind: 'chunk' }; }
+      if (offset < known) {                          // already seen, or overlapping
+        const fresh = incoming.slice(known - offset);
+        this.duplicates += 1;
+        if (!fresh) return { chunk: '', kind: 'duplicate' };
+        this.text += fresh;
+        return { chunk: fresh, kind: 'overlap' };
+      }
+      this.gaps += 1;                                // a frame went missing: mark, never repair
+      this.text += incoming;
+      return { chunk: incoming, kind: 'gap-resync' };
     }
-    const known = this.text.length;
-    if (offset === known) {                               // the expected next frame
-      this.text += chunk; this.frames += 1;
-      return { chunk, kind: 'chunk' };
-    }
-    if (offset < known) {                                 // already seen (or overlapping)
-      const fresh = chunk.slice(known - offset);
+
+    // no offset: a frame that rewinds to a prefix of what we hold is a replay
+    if (this.text && this.text.startsWith(incoming)) {
       this.duplicates += 1;
-      if (!fresh) return { chunk: '', kind: 'duplicate' };
-      this.text += fresh;
-      return { chunk: fresh, kind: 'duplicate' };
+      return { chunk: '', kind: 'replay' };
     }
-    this.gaps += 1;                                       // missed frames: resync at the offset
-    this.text += chunk;
-    return { chunk, kind: 'gap-resync' };
+    if (this.text && incoming.startsWith(this.text)) {
+      this.mode = 'cumulative';
+      const fresh = incoming.slice(this.text.length);
+      this.text = incoming;
+      return { chunk: fresh, kind: 'chunk' };
+    }
+    this.text += incoming;
+    this.mode = this.mode || 'unknown';
+    return { chunk: incoming, kind: 'chunk' };
+  }
+
+  /** True only when the semantics are known and no frame was lost. */
+  get authoritative() { return (this.mode === 'delta' || this.mode === 'cumulative') && this.gaps === 0; }
+
+  /** The record the engine stores on the turn alongside the reply. */
+  report(complete) {
+    const norm = (s) => String(s ?? '').replace(/\s+$/, '');
+    const matches = typeof complete === 'string' ? norm(this.text) === norm(complete) : null;
+    return {
+      assembled: this.text,
+      authoritative: this.authoritative && matches !== false,
+      mode: this.mode || 'unknown',
+      frameCount: this.frames,
+      gapCount: this.gaps,
+      duplicateCount: this.duplicates,
+      assembledMatchesComplete: matches,
+    };
   }
 }
 
@@ -157,10 +199,14 @@ export class GatewayModel {
         if (chunk) turn.onDelta(chunk, { offset: payload.offset });
         break;
       }
-      case 'message.complete':
-        turn.text = String(payload.text ?? payload.content ?? turn.assembler.text ?? '');
+      case 'message.complete': {
+        const complete = String(payload.text ?? payload.content ?? turn.assembler.text ?? '');
+        turn.text = complete;
+        // the assembled partials are checked against the authoritative text here, once
+        this._lastMeta = turn.assembler.report(complete);
         turn.finish(null);
         break;
+      }
       case 'turn.error':
       case 'error': {
         const detail = payload.message || payload.error || 'gateway reported a turn error';
@@ -230,7 +276,9 @@ export class GatewayModel {
         .catch((err) => { clearTimeout(timer); this.turn = null; reject(err); });
     });
 
-    return parseDecision(reply);
+    const decision = parseDecision(reply);
+    if (this._lastMeta) { decision.streamReport = this._lastMeta; this._lastMeta = null; }
+    return decision;
   }
 
   close() { try { this.ws?.close(); } catch { /* already gone */ } }

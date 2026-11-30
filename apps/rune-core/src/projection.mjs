@@ -12,7 +12,7 @@ export function project(events) {
   const touch = (id, prompt) => {
     if (!turns.has(id)) {
       turns.set(id, { id, prompt: prompt ?? '', state: 'requested', messages: [], toolCalls: [], answer: null, error: null, attempts: 0,
-        stream: '', streaming: false, chunks: 0, previousStream: '' });
+        stream: blankStream(), streaming: false, chunks: 0, previousStream: '', failedBy: null });
       order.push(id);
     }
     return turns.get(id);
@@ -28,21 +28,24 @@ export function project(events) {
       case 'model.requested':
         t.state = 'thinking';
         t.attempts += 1;
-        if (t.stream) t.previousStream = t.stream;   // the interrupted attempt is kept, not lost
-        t.stream = '';
+        if (t.stream.assembled) t.previousStream = t.stream.assembled;   // the interrupted attempt is kept
+        t.stream = blankStream();
         t.streaming = false;
         t.chunks = 0;
         break;
       case 'model.delta':
         // partials are for the reader: they never become transcript messages and are never
         // parsed as a decision, so a crash mid-stream simply costs one more model call
-        t.stream += String(e.data.chunk ?? '');
+        t.stream.assembled += String(e.data.chunk ?? '');
         t.streaming = true;
         t.chunks += 1;
         break;
       case 'model.responded': {
         const r = e.data.response || {};
         t.streaming = false;
+        // the adapter's own report wins on mode / frameCount / gapCount, because only it sees
+        // the provider's frames; the assembled text still comes from the delta events
+        if (e.data.stream) t.stream = { ...t.stream, ...e.data.stream, assembled: t.stream.assembled };
         t.messages.push({ role: 'assistant', content: r.text ?? '', at: e.ts });
         t.state = 'thinking';
         break;
@@ -51,6 +54,13 @@ export function project(events) {
         t.streaming = false;
         t.state = 'failed';
         t.error = e.data.error;
+        t.failedBy = 'model';        // a model error is retryable; the turn itself is not doomed
+        break;
+      case 'turn.retried':
+        // a retry is an event, not a mutation: the log stays the only source of truth
+        t.state = 'requested';
+        t.error = null;
+        t.failedBy = null;
         break;
       case 'tool.requested':
         t.state = 'tool';
@@ -87,12 +97,18 @@ export function project(events) {
       case 'turn.failed':
         t.state = 'failed';
         t.error = e.data.error;
+        t.failedBy = 'engine';
         break;
       default:
         break;
     }
   }
   return { turns, order };
+}
+
+/** The partial-stream record carried on every turn. Advisory by construction. */
+export function blankStream() {
+  return { assembled: '', authoritative: false, mode: 'unknown', frameCount: 0, gapCount: 0 };
 }
 
 /** Tool output reaches the model as text, never as "[object Object]". */

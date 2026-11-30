@@ -44,6 +44,10 @@ const print = (turn) => {
     state: turn.state,
     steps: log.of(turn.id).length,
     tools: turn.toolCalls.map((c) => `${c.tool}:${c.state}`),
+    stream: turn.stream.assembled
+      ? { chars: turn.stream.assembled.length, authoritative: turn.stream.authoritative,
+          mode: turn.stream.mode, frames: turn.stream.frameCount, gaps: turn.stream.gapCount }
+      : 'none',
     answer: turn.answer,
     error: turn.error,
   }, null, 2));

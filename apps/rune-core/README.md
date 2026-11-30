@@ -5,7 +5,7 @@ six properties the current runtime does not have, proven end to end with one too
 model, and now parallel calls.
 
 ```
-cd apps/rune-core && node --test    # 23 tests, no dependencies
+cd apps/rune-core && node --test    # 33 tests, no dependencies
 # from the repo root use a glob: node --test 'apps/rune-core/test/*.test.mjs'
 # (node 22 resolves a bare directory argument as a module path and fails)
 node src/cli.mjs --model gateway --prompt "Read /tmp/rune-demo/secret.txt and reply with the passphrase only." \
@@ -54,10 +54,32 @@ event per 200 ms or 256 chars and always force-flushed before the reply is recor
 long generation is visible instead of looking like a hang. Observers get events live via
 `engine.onEvent(fn)` — what a UI renders — while the log stays the source of truth.
 
-Partials are **advisory**: they never become transcript messages and are never parsed as a
-decision. A turn that dies mid-stream is still unfinished, so `resume()` asks again and the
-interrupted text is kept in `previousStream` rather than silently overwritten. The real
-stream of a live turn:
+Partials are **opt-in and advisory**. Opt-in: with no `--stream` and no subscriber the engine
+records no `model.delta` events at all, and the log is byte-identical to the pre-feature one
+(verified against the previous commit in a worktree). Advisory: they never become transcript
+messages and are never parsed as a decision. A turn that dies mid-stream is still unfinished,
+so `resume()` asks again and the interrupted text is kept in `previousStream`.
+
+The gateway's three frames, verified on this install: `message.start`, `message.delta`
+(carrying an absolute `offset`) and `message.complete` (the authoritative text). Chunk
+semantics are resolved explicitly, because providers disagree:
+
+| Mode | Detection | Assembly |
+|---|---|---|
+| `delta` | frames carry a numeric `offset` | append; an offset already passed contributes only its new tail |
+| `cumulative` | no offset, frame extends what we hold | append only `frame.slice(held.length)` |
+| `unknown` | no offset, not recognisably cumulative | append, never authoritative |
+
+A frame that is a prefix of what we already hold is a **replay** and contributes nothing —
+that covers a provider resending its stream. A missing offset is counted as a **gap** and
+never repaired (the gateway offers no resume-from-offset).
+
+The turn record carries `stream: {assembled, authoritative, mode, frameCount, gapCount}`.
+`authoritative` is true only when the semantics are known, no frame was lost, and the
+assembled text matches `message.complete` after trimming trailing whitespace. The comparison
+is deliberately strict: a reply whose deltas carry leading blank lines the completion trims
+reports `authoritative: false` even with zero gaps. The transcript still uses
+`message.complete`, so a conservative flag never corrupts an answer.
 
 ```
  1 turn.requested      2 model.requested     3-8 model.delta (6 frames)   9 model.responded
@@ -102,6 +124,15 @@ slowest call is first in the batch, one denial not cancelling siblings, a partia
 completed batch resuming only its missing calls, `maxParallel` capping the fan-out (peak
 concurrency measured), and batch parsing including a single call normalised to a batch of
 one.
+
+Streaming / acceptance: AC1 cumulative frames assemble without prefix duplication; AC2 a
+replayed frame set contributes nothing the second time; AC3 a dropped frame is counted,
+marked non-authoritative and never enters the transcript; AC4 the tail is flushed before the
+reply (`delta.seq < responded.seq`); AC5 observer parity is a deep equal against the log with
+every partial delivered before `turn.completed`; AC6 a stream that never resolves fails, keeps
+`previousStream`, and `resume()` asks again; AC7 the transcript contains zero delta-derived
+content; AC8 with no reader a turn logs no partials at all — verified byte-identical against
+the pre-feature commit.
 
 ## Proven live
 

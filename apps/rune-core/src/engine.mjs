@@ -14,10 +14,11 @@ const RESULT_TYPES = new Set(['tool.completed', 'tool.failed', 'tool.denied']);
 export class RuneEngine {
   /**
    * @param {{log: EventLog, model: any, caps?: CapabilitySet, tools?: Record<string, any>,
-   *          maxSteps?: number, maxParallel?: number, deltaEveryMs?: number, deltaMinChars?: number}} opts
+   *          maxSteps?: number, maxParallel?: number, deltaEveryMs?: number, deltaMinChars?: number,
+   *          stream?: boolean}} opts
    */
   constructor({ log, model, caps, tools = TOOLS, maxSteps = 8, maxParallel = 4,
-                deltaEveryMs = 200, deltaMinChars = 256 }) {
+                deltaEveryMs = 200, deltaMinChars = 256, stream = false, maxModelRetries = 2 }) {
     this.log = log;
     this.model = model;
     this.caps = caps || new CapabilitySet([]);
@@ -28,11 +29,19 @@ export class RuneEngine {
     // first, then flushed before the reply is recorded. 0 = record every chunk (tests).
     this.deltaEveryMs = deltaEveryMs;
     this.deltaMinChars = Math.max(1, deltaMinChars);
+    // partials are only recorded when someone is reading them: --stream, or a subscriber.
+    // A turn with no reader logs exactly what it logged before this feature existed.
+    this.streamEnabled = !!stream;
+    this.maxModelRetries = Math.max(0, maxModelRetries);
     this.listeners = new Set();
   }
 
   /** Observe events as they are appended (a UI renders partials from here). */
-  onEvent(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  onEvent(fn) {
+    this.listeners.add(fn);
+    this.streamEnabled = true;              // a subscriber means the partials are wanted
+    return () => this.listeners.delete(fn);
+  }
 
   _append(turnId, type, data) {
     const event = this.log.append(turnId, type, data);
@@ -48,11 +57,20 @@ export class RuneEngine {
     return this.drive(turnId);
   }
 
-  /** Continue whatever was interrupted. Safe to call on a clean log (it does nothing). */
+  /**
+   * Continue whatever was interrupted. Also retries a turn that died because the *model*
+   * failed — a stream that never resolved is a retryable failure, a doomed turn is not.
+   */
   async resume(turnId) {
     const s = this.state(turnId);
     if (!s) throw new Error(`no such turn: ${turnId}`);
-    if (s.state === 'done' || s.state === 'failed') return s;
+    if (s.state === 'done') return s;
+    if (s.state === 'failed') {
+      const retryable = s.failedBy === 'model' && s.attempts <= this.maxModelRetries;
+      if (!retryable) return s;
+      this._append(turnId, 'turn.retried', { after: s.attempts, error: s.error });
+      return this.drive(turnId);
+    }
     return this.drive(turnId);
   }
 
@@ -130,7 +148,7 @@ export class RuneEngine {
       buffer.lastFlush = Date.now();
     };
     const onDelta = (chunk) => {
-      if (!chunk) return;
+      if (!chunk || !this.streamEnabled) return;
       buffer.text += chunk;
       const elapsed = Date.now() - buffer.lastFlush;
       if (buffer.text.length >= this.deltaMinChars || (this.deltaEveryMs >= 0 && elapsed >= this.deltaEveryMs)) flush();
@@ -143,8 +161,11 @@ export class RuneEngine {
         tools: describeTools(),
         onDelta,
       });
-      flush();
-      this._append(turnId, 'model.responded', { response: decision });
+      flush();                                    // the tail is in the log before the reply
+      // no streaming reader and no adapter report -> the event is exactly the pre-feature one
+      const payload = { response: decision };
+      if (decision && decision.streamReport) payload.stream = decision.streamReport;
+      this._append(turnId, 'model.responded', payload);
     } catch (err) {
       flush();                                   // keep what did arrive, so the UI can show it
       this._append(turnId, 'model.failed', { error: String(err?.message || err) });
