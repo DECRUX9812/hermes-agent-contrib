@@ -1,18 +1,18 @@
 # rune-core — the event-sourced turn engine
 
 The core the rest of the product can hang off. Not a rewrite of Hermes; a new engine with
-five properties the current runtime does not have, proven end to end with one tool, one
+six properties the current runtime does not have, proven end to end with one tool, one
 model, and now parallel calls.
 
 ```
-cd apps/rune-core && node --test    # 16 tests, no dependencies
+cd apps/rune-core && node --test    # 23 tests, no dependencies
 # from the repo root use a glob: node --test 'apps/rune-core/test/*.test.mjs'
 # (node 22 resolves a bare directory argument as a module path and fails)
 node src/cli.mjs --model gateway --prompt "Read /tmp/rune-demo/secret.txt and reply with the passphrase only." \
   --allow /tmp/rune-demo --log /tmp/rune-demo/rune.jsonl
 ```
 
-## The five properties
+## The six properties
 
 **1. Event-sourced turns.** A turn is an append-only log; state is a fold over it. Every
 event is fsync'd before the caller sees it, and a torn final line is treated as a crash
@@ -49,11 +49,29 @@ Live, real model, one batch:
 
 Both codes read in parallel, answered in one line: `KITE-11 OTTER-22`.
 
-**4. Exactly-once tool execution.** `tool.completed`/`failed`/`denied` ids are collected
+**4. Streaming partials.** Text is recorded as it arrives (`model.delta`), throttled to one
+event per 200 ms or 256 chars and always force-flushed before the reply is recorded, so a
+long generation is visible instead of looking like a hang. Observers get events live via
+`engine.onEvent(fn)` — what a UI renders — while the log stays the source of truth.
+
+Partials are **advisory**: they never become transcript messages and are never parsed as a
+decision. A turn that dies mid-stream is still unfinished, so `resume()` asks again and the
+interrupted text is kept in `previousStream` rather than silently overwritten. The real
+stream of a live turn:
+
+```
+ 1 turn.requested      2 model.requested     3-8 model.delta (6 frames)   9 model.responded
+10 tools.requested    11 tool.completed     12 model.requested    13-15 model.delta   16 model.responded
+17 turn.completed
+```
+
+The deltas concatenate exactly to the JSON that became `model.responded`.
+
+**5. Exactly-once tool execution.** `tool.completed`/`failed`/`denied` ids are collected
 before every execution, so a resume cannot run an effect twice — the test proves the
 interrupted tool runs once, not twice, across repeated resumes.
 
-**5. The model is an adapter.** `ScriptedModel` for deterministic tests; `GatewayModel`
+**6. The model is an adapter.** `ScriptedModel` for deterministic tests; `GatewayModel`
 drives a throwaway Hermes session over the gateway's own JSON-RPC (`session.create` +
 `prompt.submit` with a `submission_id`, polling the transcript). No provider credentials in
 this package, no vendor SDK, and the tokens are billed to whatever the gateway runs.
@@ -93,11 +111,12 @@ Against the real gateway with `deepseek-v4.1-flash`, one tool call, no retries:
 {"turn":"4e8f4a15","state":"done","steps":8,"tools":["read_file:completed"],"answer":"RUNE-OK-7"}
 ```
 
-`RUNE-OK-7` is the passphrase inside the file — the loop read it for real.
+`RUNE-OK-7` is the passphrase inside the file — the loop read it for real. Parallel batch:
+`KITE-11 OTTER-22`, both files read concurrently. Streaming: `LANTERN-9`, with both model
+replies arriving as `message.delta` frames from the gateway and printed live.
 
 ## Deliberately not built yet
 
-Streaming partials, retry/backoff policy per provider,
-compaction of long transcripts, and the protocol bridge that lets the blob shell and cron
-speak this engine instead of the gateway's session RPC. Those are the next slices; this one
-had to be correct first.
+Per-provider retry/backoff, compaction of long transcripts, and the protocol bridge that
+lets the blob shell and cron speak this engine instead of the gateway's session RPC. Those
+are the next slices; this one had to be correct first.

@@ -14,22 +14,37 @@ const RESULT_TYPES = new Set(['tool.completed', 'tool.failed', 'tool.denied']);
 export class RuneEngine {
   /**
    * @param {{log: EventLog, model: any, caps?: CapabilitySet, tools?: Record<string, any>,
-   *          maxSteps?: number, maxParallel?: number}} opts
+   *          maxSteps?: number, maxParallel?: number, deltaEveryMs?: number, deltaMinChars?: number}} opts
    */
-  constructor({ log, model, caps, tools = TOOLS, maxSteps = 8, maxParallel = 4 }) {
+  constructor({ log, model, caps, tools = TOOLS, maxSteps = 8, maxParallel = 4,
+                deltaEveryMs = 200, deltaMinChars = 256 }) {
     this.log = log;
     this.model = model;
     this.caps = caps || new CapabilitySet([]);
     this.tools = tools;
     this.maxSteps = maxSteps;
     this.maxParallel = Math.max(1, maxParallel);
+    // partials are throttled: one event per interval or per deltaMinChars, whichever comes
+    // first, then flushed before the reply is recorded. 0 = record every chunk (tests).
+    this.deltaEveryMs = deltaEveryMs;
+    this.deltaMinChars = Math.max(1, deltaMinChars);
+    this.listeners = new Set();
+  }
+
+  /** Observe events as they are appended (a UI renders partials from here). */
+  onEvent(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+
+  _append(turnId, type, data) {
+    const event = this.log.append(turnId, type, data);
+    for (const fn of this.listeners) { try { fn(event); } catch { /* an observer must not break the turn */ } }
+    return event;
   }
 
   state(turnId) { return project(this.log.all()).turns.get(turnId) || null; }
 
   /** Start a turn and drive it to a terminal state. */
   async run(prompt, { turnId = randomUUID() } = {}) {
-    if (!this.log.of(turnId).length) this.log.append(turnId, 'turn.requested', { prompt });
+    if (!this.log.of(turnId).length) this._append(turnId, 'turn.requested', { prompt });
     return this.drive(turnId);
   }
 
@@ -60,7 +75,7 @@ export class RuneEngine {
     }
     const after = this.state(turnId);
     if (after && after.state !== 'done' && after.state !== 'failed') {
-      this.log.append(turnId, 'turn.failed', { error: `step budget exhausted (${this.maxSteps})` });
+      this._append(turnId, 'turn.failed', { error: `step budget exhausted (${this.maxSteps})` });
       return this.state(turnId);
     }
     return after;
@@ -104,20 +119,43 @@ export class RuneEngine {
 
   async _askModel(turnId) {
     const t = this.state(turnId);
-    this.log.append(turnId, 'model.requested', { messages: t.messages.length });
+    this._append(turnId, 'model.requested', { messages: t.messages.length });
+
+    // partials: buffered, flushed on a cadence, and always flushed before the reply
+    const buffer = { text: '', index: 0, lastFlush: Date.now() };
+    const flush = () => {
+      if (!buffer.text) return;
+      this._append(turnId, 'model.delta', { index: buffer.index++, chunk: buffer.text });
+      buffer.text = '';
+      buffer.lastFlush = Date.now();
+    };
+    const onDelta = (chunk) => {
+      if (!chunk) return;
+      buffer.text += chunk;
+      const elapsed = Date.now() - buffer.lastFlush;
+      if (buffer.text.length >= this.deltaMinChars || (this.deltaEveryMs >= 0 && elapsed >= this.deltaEveryMs)) flush();
+    };
+
     try {
-      const decision = await this.model.decide({ prompt: t.prompt, messages: t.messages, tools: describeTools() });
-      this.log.append(turnId, 'model.responded', { response: decision });
+      const decision = await this.model.decide({
+        prompt: t.prompt,
+        messages: t.messages,
+        tools: describeTools(),
+        onDelta,
+      });
+      flush();
+      this._append(turnId, 'model.responded', { response: decision });
     } catch (err) {
-      this.log.append(turnId, 'model.failed', { error: String(err?.message || err) });
+      flush();                                   // keep what did arrive, so the UI can show it
+      this._append(turnId, 'model.failed', { error: String(err?.message || err) });
     }
   }
 
   async _apply(turnId, decision) {
-    if (!decision) { this.log.append(turnId, 'turn.failed', { error: 'empty decision' }); return; }
+    if (!decision) { this._append(turnId, 'turn.failed', { error: 'empty decision' }); return; }
 
     if (decision.kind === 'answer') {
-      this.log.append(turnId, 'turn.completed', { answer: decision.text });
+      this._append(turnId, 'turn.completed', { answer: decision.text });
       return;
     }
 
@@ -127,12 +165,12 @@ export class RuneEngine {
       .filter((c) => c.tool);
 
     if (!batch.length) {
-      this.log.append(turnId, 'turn.failed', { error: 'decision contained no tool calls' });
+      this._append(turnId, 'turn.failed', { error: 'decision contained no tool calls' });
       return;
     }
 
     // one event for the whole batch: what the model asked for is recorded atomically
-    this.log.append(turnId, 'tools.requested', { calls: batch });
+    this._append(turnId, 'tools.requested', { calls: batch });
     await this._executeBatch(turnId, batch);
   }
 
@@ -146,7 +184,7 @@ export class RuneEngine {
     });
 
     // append in decision order, not completion order: replay must be deterministic
-    for (const r of results) if (r) this.log.append(turnId, r.type, r.data);
+    for (const r of results) if (r) this._append(turnId, r.type, r.data);
   }
 
   async _runOne(turnId, { callId, tool, args }) {

@@ -26,7 +26,17 @@ const engine = new RuneEngine({
   log,
   model,
   caps: new CapabilitySet([{ tool: 'read_file', pathPrefix: allowPath, maxCalls: 4 }]),
+  deltaEveryMs: flag('delta-every', 200) === '0' ? 0 : Number(flag('delta-every', 200)),
 });
+
+// --stream prints the model's partials as they arrive, before the turn finishes
+if (flag('stream', false)) {
+  engine.onEvent((e) => {
+    if (e.type === 'model.delta') process.stderr.write(e.data.chunk);
+    if (e.type === 'tools.requested') process.stderr.write(`\n[tools] ${e.data.calls.map((c) => c.tool).join(', ')}\n`);
+    if (e.type === 'turn.completed') process.stderr.write('\n');
+  });
+}
 
 const print = (turn) => {
   console.log(JSON.stringify({

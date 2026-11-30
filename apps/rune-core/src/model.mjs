@@ -1,11 +1,14 @@
-// model adapters. One interface: decide({prompt, messages, tools}) -> decision
+// model adapters. One interface:
 //
-//   { kind: 'tool', tool: 'read_file', args: {path}, callId }
-//   { kind: 'answer', text }
+//   decide({prompt, messages, tools, onDelta}) -> decision
+//     { kind: 'tool', tool, args } | { kind: 'tools', calls: [...] } | { kind: 'answer', text }
 //
-// 'ScriptedModel' is for tests (deterministic). 'GatewayModel' is the real thing: it
-// drives a throwaway Hermes session over the gateway's JSON-RPC, so the engine needs no
-// provider credentials of its own and the tokens land on whatever model the gateway runs.
+// onDelta(chunk) is called as text arrives, so the engine can record partials while the model
+// is still generating. Partials are advisory: only the finished reply is ever parsed.
+//
+// 'ScriptedModel' is for tests. 'GatewayModel' drives a throwaway Hermes session over the
+// gateway's JSON-RPC and streams its real `message.delta` events, so this package holds no
+// provider credentials.
 
 const PROTOCOL = `You are the decision function of an agent runtime.
 Reply with ONE JSON object and nothing else.
@@ -14,13 +17,55 @@ To call several at once (they run in parallel): {"kind":"tools","calls":[{"tool"
 To answer: {"kind":"answer","text":"<your answer>"}
 Available tools are listed in the user message. Never invent tool names or arguments.`;
 
+/**
+ * Reassembles the gateway's message.delta frames into text.
+ * Frames carry an absolute `offset`, so a duplicate or a gap is detectable instead of
+ * silently duplicated into the answer.
+ */
+export class DeltaAssembler {
+  constructor() { this.text = ''; this.frames = 0; this.duplicates = 0; this.gaps = 0; }
+
+  /** @returns {{chunk: string, kind: 'chunk'|'duplicate'|'gap-resync'}} */
+  push({ offset, text }) {
+    const chunk = String(text ?? '');
+    if (!chunk) return { chunk: '', kind: 'duplicate' };
+    if (typeof offset !== 'number') {                     // no offset: trust the frame
+      this.text += chunk; this.frames += 1;
+      return { chunk, kind: 'chunk' };
+    }
+    const known = this.text.length;
+    if (offset === known) {                               // the expected next frame
+      this.text += chunk; this.frames += 1;
+      return { chunk, kind: 'chunk' };
+    }
+    if (offset < known) {                                 // already seen (or overlapping)
+      const fresh = chunk.slice(known - offset);
+      this.duplicates += 1;
+      if (!fresh) return { chunk: '', kind: 'duplicate' };
+      this.text += fresh;
+      return { chunk: fresh, kind: 'duplicate' };
+    }
+    this.gaps += 1;                                       // missed frames: resync at the offset
+    this.text += chunk;
+    return { chunk, kind: 'gap-resync' };
+  }
+}
+
 export class ScriptedModel {
-  constructor(decisions = []) { this.queue = [...decisions]; this.calls = 0; }
-  async decide() {
+  /** decisions may be objects, or functions (callCount, onDelta) => decision */
+  constructor(decisions = []) { this.queue = [...decisions]; this.calls = 0; this.seen = []; }
+  async decide({ messages = [], onDelta } = {}) {
     this.calls += 1;
+    this.seen.push(messages.length);
     const next = this.queue.shift();
     if (!next) throw new Error('scripted model exhausted: no decision queued');
-    return typeof next === 'function' ? next(this.calls) : next;
+
+    const decision = typeof next === 'function' ? next(this.calls, onDelta) : next;
+    const stream = typeof next === 'object' && next ? next.stream : undefined;
+    if (stream && onDelta) {
+      for (const piece of String(stream).match(/[\s\S]{1,4}/g) || []) onDelta(piece);
+    }
+    return decision;
   }
 }
 
@@ -50,9 +95,6 @@ export function parseDecision(text) {
 }
 
 export class GatewayModel {
-  /**
-   * @param {{cookieFile: string, gateway?: string, model?: string, provider?: string, timeoutMs?: number}} opts
-   */
   constructor(opts = {}) {
     this.cookieFile = opts.cookieFile || '/home/decrux/.hermes-webapp/cache/scratch/webapp-cookies.json';
     this.base = opts.gateway || 'http://127.0.0.1:9120';
@@ -63,33 +105,71 @@ export class GatewayModel {
     this.ws = null;
     this.seq = 0;
     this.pending = new Map();
+    this.turn = null;
+  }
+
+  async _cookie() {
+    const { readFileSync } = await import('node:fs');
+    const raw = JSON.parse(readFileSync(this.cookieFile, 'utf8'));
+    return (Array.isArray(raw) ? raw : []).map((l) => String(l).split(';')[0].trim()).join('; ');
   }
 
   async connect() {
     if (this.ws) return;
-    const { readFileSync } = await import('node:fs');
-    const raw = JSON.parse(readFileSync(this.cookieFile, 'utf8'));
-    const cookie = (Array.isArray(raw) ? raw : []).map((l) => String(l).split(';')[0].trim()).join('; ');
-
-    const ticketRes = await fetch(`${this.base}/api/webapp/socket-ticket?socket=gateway`, {
-      method: 'POST', headers: { cookie },
-    });
+    const cookie = await this._cookie();
+    const ticketRes = await fetch(`${this.base}/api/webapp/socket-ticket?socket=gateway`, { method: 'POST', headers: { cookie } });
     if (!ticketRes.ok) throw new Error(`ticket mint failed: ${ticketRes.status} ${await ticketRes.text()}`);
     const { ticket } = await ticketRes.json();
 
     const url = `${this.base.replace(/^http/, 'ws')}/api/ws?ticket=${encodeURIComponent(ticket)}`;
     this.ws = new WebSocket(url);
-    this.ws.addEventListener('message', (m) => {
-      let obj; try { obj = JSON.parse(m.data); } catch { return; }
-      if (obj.id !== undefined && this.pending.has(obj.id)) {
-        const p = this.pending.get(obj.id); this.pending.delete(obj.id);
-        obj.error ? p.reject(new Error(obj.error.message || 'rpc error')) : p.resolve(obj.result);
-      }
-    });
+    this.ws.addEventListener('message', (m) => this._onFrame(m));
     await new Promise((resolve, reject) => {
       this.ws.addEventListener('open', resolve, { once: true });
       this.ws.addEventListener('error', () => reject(new Error('gateway socket failed')), { once: true });
     });
+  }
+
+  /** Frames are {jsonrpc,id,result} replies and {method:'event', params:{type, payload}} events. */
+  _onFrame(message) {
+    let frame; try { frame = JSON.parse(message.data); } catch { return; }
+
+    if (frame.id !== undefined && this.pending.has(frame.id)) {
+      const p = this.pending.get(frame.id); this.pending.delete(frame.id);
+      frame.error ? p.reject(new Error(frame.error.message || 'rpc error')) : p.resolve(frame.result);
+      return;
+    }
+    if (frame.method !== 'event' && frame.method !== 'notification') return;
+
+    const params = frame.params || {};
+    const payload = params.payload || {};
+    if (params.session_id && this.sessionId && params.session_id !== this.sessionId) return;
+
+    const turn = this.turn;
+    if (!turn) return;
+
+    switch (params.type) {
+      case 'message.start':
+        turn.started = true;
+        break;
+      case 'message.delta': {
+        const { chunk } = turn.assembler.push({ offset: payload.offset, text: payload.text });
+        if (chunk) turn.onDelta(chunk, { offset: payload.offset });
+        break;
+      }
+      case 'message.complete':
+        turn.text = String(payload.text ?? payload.content ?? turn.assembler.text ?? '');
+        turn.finish(null);
+        break;
+      case 'turn.error':
+      case 'error': {
+        const detail = payload.message || payload.error || 'gateway reported a turn error';
+        turn.finish(new Error(String(detail)));
+        break;
+      }
+      default:
+        break;
+    }
   }
 
   rpc(method, params = {}) {
@@ -100,7 +180,7 @@ export class GatewayModel {
     });
   }
 
-  async _session() {
+  async _ensureSession() {
     if (this.sessionId) return this.sessionId;
     await this.connect();
     const r = await this.rpc('session.create', { source: 'gui', model: this.model, provider: this.provider });
@@ -109,23 +189,8 @@ export class GatewayModel {
     return this.sessionId;
   }
 
-  async _messages(sid) {
-    const cookie = await this._cookieAsync();
-    const res = await fetch(`${this.base}/api/sessions/${encodeURIComponent(sid)}/messages?limit=40`, { headers: { cookie } });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.messages || []).filter((m) => m.role === 'assistant').map((m) => String(m.content ?? m.text ?? ''));
-  }
-
-  async _cookieAsync() {
-    const { readFileSync } = await import('node:fs');
-    const raw = JSON.parse(readFileSync(this.cookieFile, 'utf8'));
-    return (Array.isArray(raw) ? raw : []).map((l) => String(l).split(';')[0].trim()).join('; ');
-  }
-
-  async decide({ prompt, messages = [], tools = [] }) {
-    const sid = await this._session();
-    const before = (await this._messages(sid)).length;
+  async decide({ prompt, messages = [], tools = [], onDelta = () => {} }) {
+    const sid = await this._ensureSession();
 
     const asText = (c) => (typeof c === 'string' ? c
       : c && typeof c === 'object' && typeof c.text === 'string' ? c.text
@@ -140,16 +205,32 @@ export class GatewayModel {
       `Task: ${prompt}`,
     ].filter(Boolean).join('\n\n');
 
-    // submission_id is the durable admission identity; without it prompt.submit answers 4001
-    await this.rpc('prompt.submit', { session_id: sid, text, submission_id: crypto.randomUUID() });
+    const reply = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.turn = null;
+        reject(new Error('gateway model timed out'));
+      }, this.timeoutMs);
 
-    const started = Date.now();
-    while (Date.now() - started < this.timeoutMs) {
-      await new Promise((r) => setTimeout(r, 1200));
-      const replies = await this._messages(sid);
-      if (replies.length > before) return parseDecision(replies[replies.length - 1]);
-    }
-    throw new Error('gateway model timed out');
+      const turn = {
+        assembler: new DeltaAssembler(),
+        onDelta,
+        started: false,
+        text: '',
+        finish(err) {
+          clearTimeout(timer);
+          this.turn = null;
+          if (this.owner) this.owner.turn = null;
+          err ? reject(err) : resolve(turn.text || turn.assembler.text);
+        },
+        owner: this,
+      };
+      this.turn = turn;
+
+      this.rpc('prompt.submit', { session_id: sid, text, submission_id: crypto.randomUUID() })
+        .catch((err) => { clearTimeout(timer); this.turn = null; reject(err); });
+    });
+
+    return parseDecision(reply);
   }
 
   close() { try { this.ws?.close(); } catch { /* already gone */ } }

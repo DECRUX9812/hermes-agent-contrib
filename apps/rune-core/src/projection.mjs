@@ -11,7 +11,8 @@ export function project(events) {
   const order = [];
   const touch = (id, prompt) => {
     if (!turns.has(id)) {
-      turns.set(id, { id, prompt: prompt ?? '', state: 'requested', messages: [], toolCalls: [], answer: null, error: null, attempts: 0 });
+      turns.set(id, { id, prompt: prompt ?? '', state: 'requested', messages: [], toolCalls: [], answer: null, error: null, attempts: 0,
+        stream: '', streaming: false, chunks: 0, previousStream: '' });
       order.push(id);
     }
     return turns.get(id);
@@ -27,14 +28,27 @@ export function project(events) {
       case 'model.requested':
         t.state = 'thinking';
         t.attempts += 1;
+        if (t.stream) t.previousStream = t.stream;   // the interrupted attempt is kept, not lost
+        t.stream = '';
+        t.streaming = false;
+        t.chunks = 0;
+        break;
+      case 'model.delta':
+        // partials are for the reader: they never become transcript messages and are never
+        // parsed as a decision, so a crash mid-stream simply costs one more model call
+        t.stream += String(e.data.chunk ?? '');
+        t.streaming = true;
+        t.chunks += 1;
         break;
       case 'model.responded': {
         const r = e.data.response || {};
+        t.streaming = false;
         t.messages.push({ role: 'assistant', content: r.text ?? '', at: e.ts });
         t.state = 'thinking';
         break;
       }
       case 'model.failed':
+        t.streaming = false;
         t.state = 'failed';
         t.error = e.data.error;
         break;

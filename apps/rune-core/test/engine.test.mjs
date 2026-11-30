@@ -10,7 +10,7 @@ import { EventLog } from '../src/log.mjs';
 import { project, unfinished } from '../src/projection.mjs';
 import { CapabilitySet } from '../src/caps.mjs';
 import { RuneEngine } from '../src/engine.mjs';
-import { ScriptedModel, parseDecision } from '../src/model.mjs';
+import { ScriptedModel, parseDecision, DeltaAssembler } from '../src/model.mjs';
 import { TOOLS } from '../src/tools.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'rune-'));
@@ -359,4 +359,125 @@ test('parseDecision reads a batch, and a single call becomes a batch of one', ()
   assert.equal(batch.calls.length, 2);
   assert.equal(parseDecision('{"kind":"tool","tool":"read_file","args":{"path":"/a"}}').kind, 'tool');
   assert.throws(() => parseDecision('{"kind":"tools","calls":[]}'), /usable call/);
+});
+
+// ── streaming partials ──────────────────────────────────────────────────────────────────
+
+/** Wraps an answer decision with streamed text, the way a live adapter would. */
+const streamed = (text, stream) => ({ kind: 'answer', text, stream });
+
+test('partials are recorded, fold into state, and never become transcript messages', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  const model = new ScriptedModel([streamed('the answer', 'the answer')]);
+  const engine = new RuneEngine({ log, model, deltaEveryMs: 0 });
+
+  const turn = await engine.run('say something');
+  const deltas = log.of(turn.id).filter((e) => e.type === 'model.delta');
+  assert.ok(deltas.length > 1, 'the partial text arrived in several frames');
+  assert.equal(turn.stream, 'the answer', 'the fold reproduces the full partial text');
+  assert.equal(turn.streaming, false, 'streaming is finished once the reply is recorded');
+  assert.equal(turn.answer, 'the answer');
+  assert.equal(turn.messages.length, 1, 'one assistant message: partials are not messages');
+  assert.equal(turn.messages[0].content, 'the answer');
+});
+
+test('partials are throttled but never lossy', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+
+  // a cadence so slow that only the forced flush before the reply can fire
+  const slow = new RuneEngine({ log, model: new ScriptedModel([streamed('abcdefghijkl', 'abcdefghijkl')]), deltaEveryMs: 60_000, deltaMinChars: 10_000 });
+  const a = await slow.run('slow cadence');
+  assert.equal(log.of(a.id).filter((e) => e.type === 'model.delta').length, 1, 'chunks coalesce into one event');
+  assert.equal(a.stream, 'abcdefghijkl', 'and the text is still whole');
+
+  const fast = new RuneEngine({ log, model: new ScriptedModel([streamed('abcdefghijkl', 'abcdefghijkl')]), deltaEveryMs: 0 });
+  const b = await fast.run('fast cadence');
+  assert.equal(log.of(b.id).filter((e) => e.type === 'model.delta').length, 3, '4-char chunks -> 3 frames');
+  assert.equal(b.stream, 'abcdefghijkl');
+});
+
+test('empty partials are not recorded', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  const engine = new RuneEngine({
+    log, deltaEveryMs: 0,
+    model: new ScriptedModel([(call, onDelta) => { onDelta(''); onDelta(null); onDelta('  '); return { kind: 'answer', text: 'quiet' }; }]),
+  });
+  const turn = await engine.run('quiet');
+  assert.equal(log.of(turn.id).filter((e) => e.type === 'model.delta').length, 1, 'only the non-empty chunk is stored');
+  assert.equal(turn.stream, '  ');
+});
+
+test('a crash mid-stream costs one model call and keeps the interrupted text', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  const turnId = randomUUID();
+
+  log.append(turnId, 'turn.requested', { prompt: 'stream then die' });
+  log.append(turnId, 'model.requested', { messages: 0 });
+  log.append(turnId, 'model.delta', { index: 0, chunk: 'half an ans' });
+
+  const unfinishedState = project(log.all()).turns.get(turnId);
+  assert.equal(unfinishedState.streaming, true, 'the fold reports a stream in progress');
+  assert.equal(unfinished(unfinished(log.all())).length, 1);
+
+  const engine = new RuneEngine({ log, deltaEveryMs: 0, model: new ScriptedModel([streamed('whole answer', 'whole answer')]) });
+  const turn = await engine.resume(turnId);
+
+  assert.equal(turn.state, 'done');
+  assert.equal(turn.stream, 'whole answer', 'the retry owns the live stream');
+  assert.equal(turn.previousStream, 'half an ans', 'the interrupted attempt is preserved, not silently overwritten');
+  assert.equal(log.of(turnId).filter((e) => e.type === 'model.requested').length, 2);
+});
+
+test('a partial is never parsed as a decision', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  const engine = new RuneEngine({
+    log, deltaEveryMs: 0,
+    // streams JSON that *looks* complete, then fails before returning a decision
+    model: new ScriptedModel([(call, onDelta) => {
+      for (const piece of '{"kind":"answer","text":"too early"}'.match(/.{1,4}/g)) onDelta(piece);
+      throw new Error('stream cut');
+    }]),
+  });
+
+  const turn = await engine.run('stream only');
+  assert.equal(turn.state, 'failed', 'a stream without a decision is a failure, not an answer');
+  assert.equal(turn.answer, null);
+  assert.match(String(turn.error), /stream cut/);
+  assert.ok(turn.stream.includes('too early'), 'the text is still visible to a reader');
+});
+
+test('observers see partials arrive before the turn completes', async () => {
+  const { logPath } = fixture();
+  const log = new EventLog(logPath);
+  const engine = new RuneEngine({ log, deltaEveryMs: 0, model: new ScriptedModel([streamed('done now', 'done now')]) });
+
+  const seen = [];
+  const off = engine.onEvent((e) => seen.push(e.type));
+  await engine.run('listen');
+  off();
+
+  assert.ok(seen.includes('model.delta'), 'the listener saw partials');
+  assert.ok(seen.indexOf('model.delta') < seen.indexOf('turn.completed'), 'and saw them before the turn ended');
+  assert.deepEqual(seen, log.all().map((e) => e.type), 'the listener sees exactly what the log recorded');
+});
+
+test('the delta assembler tolerates duplicates and gaps', () => {
+  const a = new DeltaAssembler();
+  a.push({ offset: 0, text: 'hello' });
+  assert.equal(a.push({ offset: 0, text: 'hello' }).kind, 'duplicate', 'a replayed frame adds nothing');
+  assert.equal(a.text, 'hello');
+  assert.equal(a.push({ offset: 2, text: 'llo world' }).chunk, ' world', 'an overlapping frame contributes only the new tail');
+  assert.equal(a.text, 'hello world');
+  const g = new DeltaAssembler();
+  g.push({ offset: 0, text: 'abc' });
+  assert.equal(g.push({ offset: 9, text: 'xyz' }).kind, 'gap-resync', 'a missing frame is reported, not dropped');
+  assert.equal(g.text, 'abcxyz');
+  const n = new DeltaAssembler();
+  n.push({ text: 'no offsets here' });
+  assert.equal(n.text, 'no offsets here');
 });
