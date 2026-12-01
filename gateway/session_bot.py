@@ -903,6 +903,13 @@ async def _admit(authority, actor, home, root, key, message, ref, live, entry, a
         raise
     record.update(status='canonical', admission_id=receipt.admission_id)
     record.update(_result(authority, record))
+    try:
+        from gateway.bot_runtime_shadow import record_if_enabled
+        profile_home = Path(home)
+        profile_name = profile_home.name if profile_home.parent.name == 'profiles' else 'default'
+        record_if_enabled(profile_home, profile_name, key, message, record)
+    except Exception:
+        logger.warning('Bot runtime shadow comparison failed; old path unaffected', exc_info=True)
     if record['status'] in {'queued', 'claimed'}:
         _watch_reply(authority, home, key, receipt.admission_id)
     if record['status'] not in {'queued', 'claimed'}:
@@ -919,11 +926,4 @@ async def _publish_result(authority, home, record):
     record.update(result)
     await write_receipt(home, record)
     remember_receipt(authority, home, record)
-    try:
-        from gateway.bot_runtime_shadow import record_if_enabled
-        profile_home = Path(home)
-        profile_name = profile_home.name if profile_home.parent.name == 'profiles' else 'default'
-        record_if_enabled(profile_home, profile_name, record['delivery_id'], record['message'], result)
-    except Exception:
-        logger.warning('Bot runtime shadow comparison failed; old path unaffected', exc_info=True)
     return result

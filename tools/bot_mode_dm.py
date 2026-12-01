@@ -523,6 +523,23 @@ class LiveTargetHeldError(LiveTargetUnavailableError):
         return HELD_NOT_SENT
 
 
+def _shadow_live_transport_failure(profile_home: Path | None, dm_file: str, old_state: str) -> None:
+    """Record a pre-admission local transport failure in the runtime shadow.
+
+    This branch runs only when the live authority definitely did not admit the delivery, so the
+    admission-side shadow hook cannot already have emitted this delivery's one comparison line.
+    """
+    if profile_home is None:
+        return
+    try:
+        from gateway.bot_runtime_shadow import record_if_enabled
+        home = Path(profile_home)
+        profile_name = home.name if home.parent.name == "profiles" else "default"
+        message = Path(dm_file).read_text(encoding="utf-8-sig")
+        record_if_enabled(home, profile_name, _dm_delivery_id(dm_file), message, {"status": old_state})
+    except Exception:
+        logger.warning("bot runtime shadow transport comparison failed; old path unaffected", exc_info=True)
+
 def _unavailable_payload(dm_file: str, exc: LiveTargetUnavailableError) -> str:
     return json.dumps({"reason": exc.reason, "delivery_id": _dm_delivery_id(dm_file),
                        "error": f"{exc} — the message was NOT sent; it is safe to resend {exc.resend}."})
@@ -761,6 +778,7 @@ def _start_delivery(argv: list[str], content: str, label: str, *, stdin_file: bo
         try:
             record = _admit_live_dm(profile_home, dm_file, author)
         except LiveTargetUnavailableError as exc:
+            _shadow_live_transport_failure(profile_home, dm_file, exc.reason)
             return _settled_no_send(dm_file, exc)
         except Exception as exc:
             return json.dumps({"status": "ambiguous", "delivery_id": _dm_delivery_id(dm_file),

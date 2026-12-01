@@ -293,3 +293,31 @@ async def test_a_refusal_alone_leaves_the_id_open_for_a_same_id_retry(held):
     held.release()
     admitted = await asyncio.to_thread(_resubmit, held, delivery_id, 'cron report')
     assert admitted.get('admission_id') and _admissions(held) == ['bot:' + delivery_id], admitted
+
+
+@pytest.mark.asyncio
+async def test_a_stall_before_publish_still_produces_a_shadow_record(held, monkeypatch, caplog):
+    """The shadow hook rides admission/claim, not result publication: a delivery that never reaches
+    ``_publish_result`` is still represented in the runtime and still emits its comparison line."""
+    import sqlite3
+    from gateway import bot_runtime_shadow, session_bot
+
+    held.release()
+    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda: True)
+    caplog.set_level('INFO', logger='gateway.bot_runtime_shadow')
+
+    async def stall_before_publish(authority, home, record):
+        raise RuntimeError('stalled before publish')
+
+    monkeypatch.setattr(session_bot, '_publish_result', stall_before_publish)
+    result = await _send(held, 'shadow survives a publish stall')
+    assert result.get('status') == 'ambiguous', result
+
+    db = sqlite3.connect(held.home / 'bot-runtime-shadow.db')
+    try:
+        row = db.execute('SELECT body, state FROM messages').fetchone()
+    finally:
+        db.close()
+        bot_runtime_shadow.close_services()
+    assert row == ('shadow survives a publish stall', 'done')
+    assert 'old_path_result=queued runtime_result=done agreement=yes' in caplog.text
