@@ -34,12 +34,14 @@ PRAGMA foreign_keys=ON;
 
 CREATE TABLE IF NOT EXISTS bots (
     id            TEXT PRIMARY KEY,
-    name          TEXT NOT NULL UNIQUE,
+    name          TEXT NOT NULL,
     soul          TEXT NOT NULL DEFAULT '',
     model         TEXT NOT NULL DEFAULT '',
     tool_policy   TEXT NOT NULL DEFAULT '{}',
     memory_scope  TEXT NOT NULL UNIQUE,
-    created_at    REAL NOT NULL
+    profile_generation TEXT NOT NULL DEFAULT '',
+    created_at    REAL NOT NULL,
+    UNIQUE (name, profile_generation)
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -73,8 +75,9 @@ CREATE TABLE IF NOT EXISTS turns (
 
 
 class BotService:
-    def __init__(self, path: str | os.PathLike[str]) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, scope_validator=None) -> None:
         self.path = Path(path)
+        self.scope_validator = scope_validator
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(self.path), isolation_level=None, timeout=10.0)
         self.db.row_factory = sqlite3.Row
@@ -98,15 +101,33 @@ class BotService:
 
     # ---- bots ---------------------------------------------------------------
     def register(self, name: str, *, soul: str = '', model: str = '',
-                 tool_policy: Optional[dict[str, Any]] = None) -> dict:
-        bot_id = f'bot_{uuid.uuid4().hex}'
+                 tool_policy: Optional[dict[str, Any]] = None, bot_id: Optional[str] = None,
+                 memory_scope: Optional[str] = None, profile_generation: str = '') -> dict:
+        bot_id = bot_id or f'bot_{uuid.uuid4().hex}'
+        memory_scope = memory_scope or f'bot.{bot_id}'
+        if self.scope_validator is not None and not self.scope_validator(memory_scope):
+            raise ValueError(f'memory scope does not resolve to a real owner: {memory_scope}')
         with self._write() as db:
             db.execute(
-                'INSERT INTO bots (id, name, soul, model, tool_policy, memory_scope, created_at)'
-                ' VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (bot_id, name, soul, model, json.dumps(tool_policy or {}), f'bot.{bot_id}', time.time()),
+                'INSERT INTO bots (id, name, soul, model, tool_policy, memory_scope, profile_generation, created_at)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (bot_id, name, soul, model, json.dumps(tool_policy or {}), memory_scope,
+                 profile_generation, time.time()),
             )
         return self.get(bot_id)
+
+    def ensure(self, bot_id: str, name: str, *, memory_scope: str,
+               profile_generation: str = '', model: str = '', tool_policy: Optional[dict[str, Any]] = None) -> dict:
+        """Register ``bot_id`` once, or verify the same identity when it already exists."""
+        try:
+            existing = self.get(bot_id)
+        except KeyError:
+            return self.register(name, model=model, tool_policy=tool_policy, bot_id=bot_id,
+                                 memory_scope=memory_scope, profile_generation=profile_generation)
+        if (existing['name'] != name or existing['memory_scope'] != memory_scope
+                or existing.get('profile_generation', '') != profile_generation):
+            raise ValueError(f'bot identity conflict: {bot_id}')
+        return existing
 
     def get(self, bot_id: str) -> dict:
         row = self.db.execute('SELECT * FROM bots WHERE id = ?', (bot_id,)).fetchone()
@@ -181,6 +202,20 @@ class BotService:
             db.execute('INSERT INTO turns (bot_id, message_id, started_at, lease_until)'
                        ' VALUES (?, ?, ?, ?)', (bot_id, row['id'], now, now + lease_seconds))
         return self.message(row['id'])
+
+    def heartbeat(self, bot_id: str, message_id: str, *, lease_seconds: float = 900.0) -> bool:
+        """Extend one live claim's lease. False means the claim is gone or already expired."""
+        now = time.time()
+        with self._write() as db:
+            turn = db.execute('SELECT lease_until FROM turns WHERE bot_id = ? AND message_id = ?',
+                              (bot_id, message_id)).fetchone()
+            if turn is None or turn['lease_until'] <= now:
+                return False
+            renewed = now + lease_seconds
+            db.execute('UPDATE turns SET lease_until = ? WHERE bot_id = ?', (renewed, bot_id))
+            db.execute("UPDATE messages SET lease_until = ? WHERE id = ? AND state = 'claimed'",
+                       (renewed, message_id))
+            return True
 
     def finish(self, bot_id: str, message_id: str, *, reply: str = '',
                error: str = '') -> dict:

@@ -1,0 +1,118 @@
+"""Flagged shadow writes for the bot runtime.
+
+The production delivery path remains authoritative. When ``bot_runtime.shadow`` is on, each
+canonical Bot Chat delivery projection is also represented in ``botsvc`` so the two lanes can be
+compared without changing user-visible behaviour.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from pathlib import Path
+
+from botsvc.service import BotService
+
+logger = logging.getLogger(__name__)
+_SERVICES: dict[tuple[str, str], BotService] = {}
+LEASE_SECONDS = 30.0
+
+
+def shadow_enabled() -> bool:
+    try:
+        import hermes_cli.config as cfgmod
+        cfg = cfgmod.load_config() or {}
+        return bool((cfg.get('bot_runtime') or {}).get('shadow'))
+    except Exception:
+        logger.debug('bot_runtime.shadow config read failed', exc_info=True)
+        return False
+
+
+def _install_root(home: Path) -> Path:
+    from tools.bot_mode_probe import _hermes_root
+    return _hermes_root(home)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode('utf-8')).hexdigest()
+
+
+def _service(root: Path, home: Path) -> BotService:
+    resolved = str(home.resolve())
+    scope_prefix = 'profile:' + _digest(resolved) + ':generation:'
+
+    def validates_scope(scope: str) -> bool:
+        # The runtime may name the owning profile generation's memory boundary; it may not mint a parallel one.
+        return scope.startswith(scope_prefix) and home.is_dir()
+
+    key = (str(root.resolve()), resolved)
+    service = _SERVICES.get(key)
+    if service is None:
+        service = BotService(root / 'bot-runtime-shadow.db', scope_validator=validates_scope)
+        _SERVICES[key] = service
+    return service
+
+
+def _generation(home: Path) -> str:
+    from hermes_cli.profile_incarnation import ensure_profile_incarnation
+    return ensure_profile_incarnation(home) or 'ungenerated'
+
+
+def record_shadow_delivery(home: str | Path, profile_name: str, delivery_id: str,
+                           message: str, old_result: dict) -> dict | None:
+    """Record one delivery through the runtime and emit the comparison line.
+
+    Every exception is contained here: the shadow is evidence gathering, never a delivery dependency.
+    """
+    try:
+        home_path = Path(home)
+        if not home_path.is_dir():
+            raise ValueError(f'profile home does not exist: {home_path}')
+        root = _install_root(home_path)
+        generation = _generation(home_path)
+        service = _service(root, home_path)
+        resolved = str(home_path.resolve())
+        memory_scope = 'profile:' + _digest(resolved) + ':generation:' + generation
+        bot_id = 'bot_' + _digest(f'{resolved}\0{generation}\0{profile_name}')[:32]
+        bot = service.ensure(bot_id, profile_name, memory_scope=memory_scope,
+                             profile_generation=generation)
+        service.send(bot['id'], message, sender='gateway-shadow', idempotency_key=delivery_id)
+        claimed = service.claim(bot['id'], lease_seconds=LEASE_SECONDS)
+        if claimed is None:
+            runtime_state = 'busy'
+            agreement = False
+        else:
+            service.heartbeat(bot['id'], claimed['id'], lease_seconds=LEASE_SECONDS)
+            receipt = service.finish(bot['id'], claimed['id'], reply='shadow-claim-acknowledged')
+            runtime_state = receipt['state']
+            old_state = str(old_result.get('status') or 'unknown')
+            # The comparison is deliberately narrow: both lanes agree when the old lane has accepted
+            # work (queued/claimed) or completed it (settled). A failed/stalled old lane disagrees
+            # because the runtime could still claim the same delivery independently.
+            agreement = runtime_state == 'done' and old_state in {'queued', 'claimed', 'settled'}
+        old_state = str(old_result.get('status') or 'unknown')
+        logger.info(
+            'bot_runtime_shadow comparison delivery_id=%s bot=%s generation=%s '
+            'old_path_result=%s runtime_result=%s agreement=%s',
+            delivery_id, profile_name, generation, old_state, runtime_state,
+            'yes' if agreement else 'no')
+        return {'delivery_id': delivery_id, 'old_path_result': old_state,
+                'runtime_result': runtime_state, 'agreement': agreement,
+                'profile_generation': generation}
+    except Exception as exc:
+        logger.warning('bot_runtime_shadow delivery %s failed; old path unaffected: %s',
+                       delivery_id, exc, exc_info=True)
+        return None
+
+
+def record_if_enabled(home: str | Path, profile_name: str, delivery_id: str,
+                      message: str, old_result: dict) -> dict | None:
+    if not shadow_enabled():
+        return None
+    return record_shadow_delivery(home, profile_name, delivery_id, message, old_result)
+
+
+def close_services() -> None:
+    for service in _SERVICES.values():
+        service.close()
+    _SERVICES.clear()

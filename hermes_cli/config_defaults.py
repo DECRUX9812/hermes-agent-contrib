@@ -1984,6 +1984,11 @@ DEFAULT_CONFIG = {
     },
     # Bot Mode cross-connection relay (tools/bot_relay.py): envelopes queued by message_agent for
     # agents on other connections wait in an on-disk outbox until the Desktop drains them.
+    "bot_runtime": {
+        # Shadow-write bot DM receipts through botsvc inside the gateway while the existing
+        # delivery path remains authoritative. False is byte-identical legacy behaviour.
+        "shadow": False,
+    },
     "bot_mode": {
         # Drain-time TTL (seconds): older envelopes are NOT delivered on drain; the sender gets an
         # error reply (reason 'queued_expired') so a DM can't land hours late as a zombie. 0 = no
