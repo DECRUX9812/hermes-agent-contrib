@@ -303,7 +303,7 @@ async def test_a_stall_before_publish_still_produces_a_shadow_record(held, monke
     from gateway import bot_runtime_shadow, session_bot
 
     held.release()
-    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda: True)
+    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda *args: True)
     caplog.set_level('INFO', logger='gateway.bot_runtime_shadow')
 
     async def stall_before_publish(authority, home, record):

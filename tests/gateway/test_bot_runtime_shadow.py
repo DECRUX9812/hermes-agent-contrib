@@ -41,7 +41,7 @@ def test_shadow_error_is_contained_and_logged(tmp_path, caplog, monkeypatch):
 
 
 def test_kill_switch_off_records_nothing(monkeypatch, tmp_path):
-    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda: False)
+    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda *args: False)
     assert bot_runtime_shadow.record_if_enabled(_home(tmp_path), 'ops', 'd' * 32, 'hello', {'status': 'queued'}) is None
     assert not (tmp_path / '.hermes' / 'bot-runtime-shadow.db').exists()
 
@@ -78,7 +78,7 @@ def test_desktop_closed_transport_stall_still_produces_a_runtime_claim(tmp_path,
     home = _home(tmp_path)
     dm_dir = tmp_path / 'dm'
     dm_dir.mkdir()
-    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda: True)
+    monkeypatch.setattr(bot_runtime_shadow, 'shadow_enabled', lambda *args: True)
     monkeypatch.setattr(bot_mode_dm, '_dm_dir', lambda: dm_dir)
     monkeypatch.setattr(bot_live_delivery, 'find_canonical_live_owner', lambda home: None)
     caplog.set_level(logging.INFO, logger='gateway.bot_runtime_shadow')

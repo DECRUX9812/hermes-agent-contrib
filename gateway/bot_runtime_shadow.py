@@ -18,10 +18,18 @@ _SERVICES: dict[tuple[str, str], BotService] = {}
 LEASE_SECONDS = 30.0
 
 
-def shadow_enabled() -> bool:
+def shadow_enabled(home: str | Path | None = None) -> bool:
+    """The install-level shadow flag, read as user YAML rather than through defaults.
+
+    The runtime database is install-level too. Reading the served or sending profile's own
+    config would let one multiplexed profile silently switch another profile's comparison lane.
+    """
     try:
-        import hermes_cli.config as cfgmod
-        cfg = cfgmod.load_config() or {}
+        from hermes_cli.config_effective import load_user_config_effective
+        config_path = None
+        if home is not None:
+            config_path = _install_root(Path(home)) / 'config.yaml'
+        cfg = load_user_config_effective(config_path) or {}
         return bool((cfg.get('bot_runtime') or {}).get('shadow'))
     except Exception:
         logger.debug('bot_runtime.shadow config read failed', exc_info=True)
@@ -126,7 +134,7 @@ def record_shadow_delivery(home: str | Path, profile_name: str, delivery_id: str
 
 def record_if_enabled(home: str | Path, profile_name: str, delivery_id: str,
                       message: str, old_result: dict) -> dict | None:
-    if not shadow_enabled():
+    if not shadow_enabled(home):
         return None
     return record_shadow_delivery(home, profile_name, delivery_id, message, old_result)
 
