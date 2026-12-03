@@ -102,8 +102,10 @@ function useDeferredCatalog(kind: CatalogKind, installedEntries: CatalogEntry[] 
   const data = useDeferredValue(fetched, NO_ROWS)
   // Until the deferred feed lands, the installed rows alone would render a throwaway page of cards
   // (about a thousand nodes in the click's frame) that the feed replaces a moment later: the page
-  // holds its skeleton instead.
-  const feedPending = data === NO_ROWS && fetched !== undefined
+  // holds its skeleton instead. React drops the `NO_ROWS` initial value even while `fetched` is
+  // still undefined, so the initial fetch must count as pending directly rather than through the
+  // deferred sentinel.
+  const feedPending = isPending || (data === NO_ROWS && fetched !== undefined)
 
   return {
     data,

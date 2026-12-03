@@ -243,6 +243,9 @@ export function MakeItYours() {
                         {copy.artwork.selected}
                       </span>
                     )}
+                    <span aria-hidden className="discovery-artwork-name">
+                      {copy.artwork.names[entry]}
+                    </span>
                   </label>
                 )
               })}

@@ -726,6 +726,25 @@
   font-weight: var(--portal-weight-medium);
 }
 
+:root[data-shell='portal'] .discovery-artwork-name {
+  position: absolute;
+  inset-inline-start: 0.5rem;
+  inset-block-end: 0.5rem;
+  max-inline-size: calc(100% - 1rem);
+  padding: 0.25rem 0.375rem;
+  overflow: hidden;
+  border: 1px solid var(--portal-stroke-control);
+  border-radius: var(--portal-radius-control);
+  background: var(--portal-surface-elevated);
+  color: var(--portal-text-primary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-meta-size);
+  font-weight: var(--portal-weight-medium);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The chosen card: a 2px brand ring around the rim and the SELECTED tag (18695:18096). */
 :root[data-shell='portal'] .discovery-artwork:has(:checked) {
   box-shadow:

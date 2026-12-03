@@ -459,16 +459,15 @@ function AppearanceThemeSettings({
   // backend) for anything not already installed.
   const needle = normalize(query)
 
-  const filteredThemes = availableThemes
-    .filter(
-      theme =>
-        !needle ||
-        theme.label.toLowerCase().includes(needle) ||
-        theme.name.toLowerCase().includes(needle) ||
-        theme.description.toLowerCase().includes(needle)
-    )
-    // Active theme first; stable sort keeps the rest in their original order.
-    .sort((a, b) => Number(b.name === themeName) - Number(a.name === themeName))
+  // Keep the gallery spatially stable: the active card is marked in place, not
+  // sorted away from the pointer the user is about to compare it against.
+  const filteredThemes = availableThemes.filter(
+    theme =>
+      !needle ||
+      theme.label.toLowerCase().includes(needle) ||
+      theme.name.toLowerCase().includes(needle) ||
+      theme.description.toLowerCase().includes(needle)
+  )
 
   // Themes save per profile. Surface that only when the user actually has more
   // than one profile (single-profile installs never see the distinction).

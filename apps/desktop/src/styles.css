@@ -957,10 +957,19 @@
   box-decoration-break: clone;
 }
 
-/* Affordance without chrome: only the ones you can actually activate respond,
-   and they do it with an underline rather than a background. */
+/* Ordinary links must be discoverable without a pointer hover (WCAG 1.4.1):
+   color alone is not enough when the active theme's primary ink is close to body
+   text. Kinded references keep their quieter glyph/color treatment; unkinded
+   anchors carry a resting underline that strengthens on hover. */
+:where(a.ref:not([data-ref])) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-underline-offset: 0.15em;
+}
+
 :where(a, button).ref:hover {
   text-decoration: underline;
+  text-decoration-color: currentColor;
   text-underline-offset: 0.15em;
 }
 
