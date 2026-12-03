@@ -43,14 +43,15 @@
   /* Nav row, sidebar row, menu item, description. Figma draws 13px (1036:7410); the designer asked
      for 14 after seeing it in the app (2026-11-13). */
   --portal-type-ui-size: 0.875rem;
-  /* Timestamps, row meta, the composer's model row (906:19738). */
-  --portal-type-meta-size: 0.75rem;
-  /* Nav counts, tags, keycaps, the "You" label (1036:7434). */
-  --portal-type-micro-size: 0.75rem;
-  /* UPPERCASE group labels, table headers, stat labels, menu labels (1036:7408). */
-  --portal-type-caption-size: 0.75rem;
-  /* UPPERCASE DEFAULT / RUNNING / EMPTY chips (1036:7318). */
-  --portal-type-chip-size: 0.75rem;
+  /* Timestamps, row meta, the composer's model row. Metadata is the redesign's reading floor:
+     13px keeps dense ancillary copy legible without collapsing it into body text. */
+  --portal-type-meta-size: 0.8125rem;
+  /* Nav counts, tags, keycaps, the "You" label. */
+  --portal-type-micro-size: 0.8125rem;
+  /* UPPERCASE group labels, table headers, stat labels, menu labels. */
+  --portal-type-caption-size: 0.8125rem;
+  /* UPPERCASE DEFAULT / RUNNING / EMPTY chips. */
+  --portal-type-chip-size: 0.8125rem;
   /* The smallest text a field may use on a coarse pointer in the browser: iOS Safari zooms into any
      focused field under 16px (px, not rem: the zoom rule reads CSS pixels). */
   --portal-type-field-touch-min: 16px;

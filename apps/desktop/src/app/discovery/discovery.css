@@ -299,8 +299,9 @@
   opacity: 0.65;
 }
 
-/* The place's name: Nous/Body Regular at the 14px body; its line: Nous/Metadata, mono at .6. Only a
-   first-time row the pointer or focus is on takes the SemiBold (above). */
+/* The place's name: Nous/Body Regular at the 14px body; its explanatory line stays in the body face
+   (mono is for raw data, and paragraph-length copy is harder to scan in it). Only a first-time row the
+   pointer or focus is on takes the SemiBold (above). */
 :root[data-shell='portal'] .discovery-welcome-place-name {
   font-size: var(--portal-type-body-size);
   line-height: 1.5;
@@ -312,9 +313,9 @@
 
 :root[data-shell='portal'] .discovery-welcome-place-line {
   color: var(--portal-text-tertiary);
-  font-family: var(--portal-font-mono);
+  font-family: var(--portal-font-body);
   font-size: var(--portal-type-ui-size);
-  line-height: 1.2;
+  line-height: 1.35;
 }
 
 /* A row's count (E5 18677:29831): Nous/Metadata at .8, an 88px column at the end. */
@@ -372,9 +373,9 @@
 :root[data-shell='portal'] .discovery-welcome-lead-line {
   margin: 0;
   color: var(--portal-text-tertiary);
-  font-family: var(--portal-font-mono);
+  font-family: var(--portal-font-body);
   font-size: var(--portal-type-ui-size);
-  line-height: 1.2;
+  line-height: 1.35;
 }
 
 :root[data-shell='portal'] .discovery-welcome-actions {

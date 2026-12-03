@@ -38,17 +38,17 @@ function inkAlphas(name: string) {
 }
 
 describe('the content system (LB-08)', () => {
-  it('never draws type under 12px', () => {
+  it('never draws type under 13px', () => {
     const sizes = typeSizes()
 
     expect(sizes.length).toBeGreaterThan(6)
 
     for (const { name, px } of sizes) {
-      expect(px, name).toBeGreaterThanOrEqual(12)
+      expect(px, name).toBeGreaterThanOrEqual(13)
     }
 
     for (const name of ['--portal-type-micro-size', '--portal-type-caption-size', '--portal-type-chip-size']) {
-      expect(declarations(type, name), name).toEqual(['0.75rem'])
+      expect(declarations(type, name), name).toEqual(['0.8125rem'])
     }
   })
 
