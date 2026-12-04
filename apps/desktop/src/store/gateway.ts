@@ -42,6 +42,7 @@ import {
 import type { Secondary } from '@/store/gateway-socket-entry'
 import { notifyError, RECOVERY_ACTIONS } from '@/store/notifications'
 import { markNativeNotifyBaseline } from '@/store/notify-baseline'
+import { bumpSecondaryHealth, RELAY_EXHAUST_MS } from '@/store/saved-connection-health'
 import { setConnection, setGatewayState } from '@/store/session'
 import { stampSecondaryProfileOwner } from '@/store/session-event-provenance'
 export { useGatewayActivationEpoch } from '@/store/gateway-activation-epoch'
@@ -670,6 +671,7 @@ async function openSecondary(entry: Secondary): Promise<void> {
   } catch (error) {
     if (isGatewayReauthRequired(error) && g.secondaries.get(entry.scope) === entry) {
       g.reauthFailures.set(entry.scope, { connectionId: entry.connectionId, error })
+      bumpSecondaryHealth()
       entry.wantOpen = false
       clearTimer(entry)
     }
@@ -726,13 +728,17 @@ function recordDialFailure(entry: Pick<Secondary, 'connectionId' | 'scope'>, err
   }
 
   const previous = g.dialFailures.get(entry.scope)
+  const now = Date.now()
 
   g.dialFailures.set(entry.scope, {
-    at: Date.now(),
+    at: now,
+    // First failure in this streak: record when the continuous failure began.
+    since: previous?.since ?? now,
     ownerProbe,
     streak: (previous?.streak ?? 0) + 1,
     connectionId: entry.connectionId ?? null
   })
+  bumpSecondaryHealth()
 }
 
 /** True while a background caller must leave redialing to the ladder: the scope's last dial
@@ -845,6 +851,18 @@ async function reconnectSecondary(entry: Secondary): Promise<void> {
         entry.wantOpen = false
         entry.stalledDials = 0
       }
+    } else if (entry.connectionId) {
+      // Relay transport failures: check the elapsed time budget.
+      // After RELAY_EXHAUST_MS of continuous failures, park the entry so the UI
+      // can show "gave up" and the socket stops retrying silently.
+      const failure = g.dialFailures.get(entry.scope)
+
+      if (failure && Date.now() - failure.since >= RELAY_EXHAUST_MS) {
+        console.warn(
+          `[gateway] parking scope="${entry.scope}" after ${failure.streak} failures over ${Math.round((Date.now() - failure.since) / 1000)}s; the next open or wake nudge redials it`
+        )
+        entry.wantOpen = false
+      }
     }
     // Still wantOpen → fall through to the backoff below.
   } finally {
@@ -899,6 +917,7 @@ function createSecondary(profile: string, connectionId: null | string = null): S
   entry.offRequest = gateway.onRequest?.(request => dispatchServerRequest(request, profile, connectionId)) ?? (() => {})
   entry.offState = gateway.onState(state => {
     reportGatewayState(scope, state)
+    bumpSecondaryHealth()
 
     if (state === 'open') {
       entry.stalledDials = 0

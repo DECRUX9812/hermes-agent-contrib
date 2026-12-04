@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils'
 import { $activeConnectionId, $connectionsRegistry, $pendingConnectionId, selectConnection } from '@/store/connections'
 import { closeFindBar } from '@/store/find-in-page'
 import { notifyError } from '@/store/notifications'
+import { $secondaryHealthEpoch, connectionHealth, type SavedConnectionHealth } from '@/store/saved-connection-health'
 
 import { ConnectionGlyph } from './connection-glyph'
 import { useLocalDeviceSwitch } from './local-device-switch'
@@ -275,10 +276,56 @@ function ManageGatewaysLabel({ label }: { label: string }) {
 }
 
 function ConnectionLabel({ connection }: { connection: DesktopRegistryConnection }) {
+  const activeConnectionId = useStore($activeConnectionId)
+  const health = useConnectionHealth(connection.id, activeConnectionId)
+
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" title={connectionTooltip(connection)}>
       <ConnectionGlyph connection={connection} />
       <span className="truncate">{connection.label}</span>
+      {health && <ConnectionHealthDot health={health} />}
     </span>
+  )
+}
+
+/** Re-derive health when the secondary-health epoch bumps. Only for non-active connections. */
+function useConnectionHealth(connectionId: string, activeConnectionId: string | null): SavedConnectionHealth | null {
+  const epoch = useStore($secondaryHealthEpoch)
+
+  return useMemo(() => {
+    if (connectionId === activeConnectionId) {
+      return null // active connection's state comes from the primary gateway state
+    }
+
+    return connectionHealth(connectionId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionId, activeConnectionId, epoch])
+}
+
+const HEALTH_COLORS: Record<SavedConnectionHealth, string> = {
+  connected: 'bg-emerald-500',
+  connecting: 'bg-amber-400 animate-pulse',
+  retrying: 'bg-amber-500 animate-pulse',
+  exhausted: 'bg-red-500',
+  'needs-sign-in': 'bg-red-400'
+}
+
+const HEALTH_TITLES: Record<SavedConnectionHealth, string> = {
+  connected: 'Connected',
+  connecting: 'Connecting…',
+  retrying: 'Retrying…',
+  exhausted: 'Unreachable',
+  'needs-sign-in': 'Needs sign-in'
+}
+
+function ConnectionHealthDot({ health }: { health: SavedConnectionHealth }) {
+  return (
+    <span
+      aria-label={HEALTH_TITLES[health]}
+      className={cn('inline-block size-1.5 shrink-0 rounded-full', HEALTH_COLORS[health])}
+      data-health={health}
+      data-slot="connection-health"
+      title={HEALTH_TITLES[health]}
+    />
   )
 }
