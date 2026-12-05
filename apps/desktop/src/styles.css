@@ -846,8 +846,14 @@
    compact 24/26px rhythm, but promote the same composer actions to the 44px
    minimum recommended for coarse pointers without adding a second
    mobile-only component. The touch layout is the browser-hosted Desktop's;
-   native Desktop keeps its compact rhythm on a coarse pointer too. */
-@media (hover: none), (pointer: coarse) {
+   native Desktop keeps its compact rhythm on a coarse pointer too.
+
+   Both capabilities have to agree, and the window has to be handset-sized.
+   A bare `(hover: none)` is true in a remote/headless/Xpra display and on any
+   pointer-less window, which promoted a 1440px desktop window to 44px
+   controls — the composer then read as a phone composer with its optical
+   margins pulling the + and Send off the text edge. */
+@media (hover: none) and (pointer: coarse) and (max-width: 48rem) {
   html[data-hermes-desktop-host='browser'] {
     --composer-control-size: 2.75rem;
     --composer-control-primary-size: 2.75rem;
@@ -1968,8 +1974,43 @@ body.guest-pointer-lock :is(webview, iframe) {
    swap) and fought stick-to-bottom when parked at the bottom. */
 .sticky-human-clamp {
   cursor: pointer;
-  max-height: calc(4 * var(--human-msg-line-height) * var(--conversation-text-font-size) + 0.15rem);
+  max-height: calc(2 * var(--human-msg-line-height) * var(--conversation-text-font-size) + 0.15rem);
+  /* The edit/expand chip is laid over the bubble's bottom-right corner, so the
+     text must wrap short of it instead of running underneath. */
+  padding-inline-end: 3rem;
   overflow: hidden;
+}
+
+/* Two nested user-message roots each carried 12px block padding, so the band
+   pinned at the top paid 48px of padding around a 2-line preview. Trim both. */
+:root[data-shell='portal'] [data-slot='aui_user-message-root'] {
+  padding-block: 0.125rem !important;
+}
+
+/* The human turn's action strip sat in flow as a 44px row under every prompt,
+   so the prompt pinned at the top of the thread cost 147px for three lines of
+   text — a sixth of a laptop viewport, permanently. It is one button: lay it
+   over the bubble's bottom-right corner at 24px instead of reserving a band. */
+:root[data-shell='portal'] [data-slot='aui_user-bubble-actions'] [data-slot='popover-anchor'] > div:nth-of-type(2) {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.25rem;
+  z-index: 20;
+  height: auto;
+  padding: 0;
+}
+
+:root[data-shell='portal']
+  [data-slot='aui_user-bubble-actions']
+  [data-slot='popover-anchor']
+  > div:nth-of-type(2)
+  button {
+  height: 1.5rem;
+  width: 1.5rem;
+  min-height: 0;
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--ui-surface-raised, #14141a) 88%, transparent);
+  backdrop-filter: blur(6px);
 }
 
 .sticky-human-clamp[data-clamped='true'] {

@@ -1,0 +1,88 @@
+/* Working focus — while a turn is running (or the fold is pinned with Ctrl/Cmd+Shift+.), the
+   vertical chrome folds so the transcript gets the window; it comes straight back the moment the
+   pointer or the caret asks for it.
+
+   Nothing is taken away: the composer keeps its editor and its Stop, the status bar keeps every
+   chip, the model row is one hover away. Only height folds, on one shared easing.
+
+   The state comes from reading-focus.ts as two boolean attributes on <html>:
+     data-working-focus — a turn in this app is streaming (observer on the transcript marker)
+     data-reading-focus — the fold is pinned on by the keybinding
+
+   The composer's own ResizeObserver re-measures the shorter dock, so the thread's bottom
+   clearance and the jump-to-bottom pill follow the fold on their own. */
+
+:root {
+  --work-focus-duration: 260ms;
+  --work-focus-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* One transition list for every part that folds, declared unconditionally so both directions
+   animate: out on the way in, back on the way out. Reduced motion keeps the states, drops the
+   tween. */
+@media (prefers-reduced-motion: no-preference) {
+  :root [data-slot='composer-fade'],
+  :root [data-slot='composer-surface'],
+  :root [data-slot='composer-model-row'],
+  :root [data-slot='composer-rich-input'],
+  :root [data-slot='composer-dock'],
+  :root [data-slot='portal-status-bar'] {
+    transition:
+      min-height var(--work-focus-duration) var(--work-focus-ease),
+      max-height var(--work-focus-duration) var(--work-focus-ease),
+      padding var(--work-focus-duration) var(--work-focus-ease),
+      margin var(--work-focus-duration) var(--work-focus-ease),
+      opacity var(--work-focus-duration) var(--work-focus-ease),
+      translate var(--work-focus-duration) var(--work-focus-ease);
+  }
+}
+
+/* ── The composer, folded to one line ───────────────────────────────────────────────────────────
+   The card keeps its frame, its spectrum edge and its action row (that row holds Stop), and gives
+   up the model row and the second editor line. Hover or a click into the editor unfolds it whole. */
+:root:is([data-working-focus], [data-reading-focus])
+  [data-slot='composer-root']:not(:hover, :focus-within)
+  [data-slot='composer-model-row'] {
+  max-height: 0;
+  margin-block: 0;
+  padding-block: 0;
+  opacity: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+:root:is([data-working-focus], [data-reading-focus])
+  [data-slot='composer-root']:not(:hover, :focus-within)
+  [data-slot='composer-surface'] {
+  --composer-surface-pad-y: 0.5rem;
+  --composer-row-gap: 0px;
+}
+
+:root:is([data-working-focus], [data-reading-focus])
+  [data-slot='composer-root']:not(:hover, :focus-within)
+  [data-slot='composer-rich-input'] {
+  min-height: 1lh;
+}
+
+/* The transparent fade that dissolves scrolling text above the card was sized for the tall card
+   (9.125rem). Folded, it only needs to cover the gap it actually guards. */
+:root:is([data-working-focus], [data-reading-focus])
+  [data-slot='composer-dock']
+  [data-slot='composer-fade'] {
+  min-height: 3.25rem;
+}
+
+/* ── The status bar, folded away ───────────────────────────────────────────────────────────────
+   It slides under the floor and hands its reserved inset back to the frame, so the transcript
+   grows into that band too. Hovering it or focusing a chip brings it back. */
+:root:is([data-working-focus], [data-reading-focus])
+  [data-slot='portal-status-bar']:not(:hover, :focus-within) {
+  opacity: 0;
+  translate: 0 65%;
+}
+
+@media (min-width: 640px) and (min-height: 30.01rem) {
+  :root:is([data-working-focus], [data-reading-focus])[data-portal-status-bar] {
+    --portal-workspace-inset-bottom: 0.5rem;
+  }
+}

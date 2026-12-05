@@ -1548,6 +1548,9 @@ export function ChatBar({
                     syncDraftFromEditor={syncDraftFromEditor}
                     voiceActivityState={voiceActivityState}
                   />
+                  {/* Model · effort sit on one thin line above the editor: at a 640px
+                      conversation column the pills and the send cluster cannot share a
+                      row with the editor, so this band stays — but at 20px, not 28. */}
                   <ComposerModelRow
                     busy={busy}
                     clearDraft={clearDraft}

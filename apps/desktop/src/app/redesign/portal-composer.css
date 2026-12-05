@@ -53,10 +53,21 @@
   color: var(--portal-composer-prompt-ink) !important;
 }
 
+/* The browser-hosted Desktop pins every `[data-size][data-variant]` button to
+   --portal-touch-target (2.75rem) through a global rule, which includes the
+   composer's own controls: they rendered 44px inside a 24px row. Inside the
+   composer the control size is the composer's token, so bind the touch target
+   to it. */
+:root[data-shell='portal'] [data-redesigned-composer] {
+  --portal-touch-target: var(--composer-control-size);
+}
+
 :root[data-shell='portal'] [data-redesigned-composer] [data-slot='composer-surface'] {
   container: portal-composer / inline-size;
   --composer-surface-pad-x: var(--portal-composer-inset);
-  --composer-surface-pad-y: 1rem;
+  /* Was 1rem: a desktop window paid 32px of block padding for one line of
+     text. The card reads as a dock, not a page. */
+  --composer-surface-pad-y: var(--portal-space-tight);
   /* Starts at two lines (min-height: 2lh) and grows with the draft: a multi-paragraph prompt on a
      spacious window reaches 288px, capped at 40% of the window's height. */
   --composer-input-max-height: min(18rem, 40dvh);
@@ -80,7 +91,9 @@
 
 /* 16 + 18 + 16 + 46 + 16 + 18 + 16 = 146 above the 2px edge. */
 :root[data-shell='portal'] [data-redesigned-composer] [data-slot='composer-fade'] {
-  min-height: 9.125rem;
+  /* Was 9.125rem: a 146px floor under a one-line card. The card's own content
+     already sets the height it needs. */
+  min-height: 0;
 }
 
 /* Static spectrum edge. It is the composer's focus signal too: Figma's own
@@ -130,7 +143,9 @@
   height: var(--composer-control-size);
   margin-block: calc((var(--portal-composer-row) - var(--composer-control-size)) / 2);
   padding-inline: 0.25rem;
-  margin-inline: -0.25rem;
+  /* Was -0.25rem: an optical pull calibrated for a 44px hit box. At the
+     desktop 24px control it dragged the label past the card's padding line. */
+  margin-inline: 0;
   gap: 0.25rem;
   border-radius: var(--portal-radius-control);
   font-size: var(--portal-type-meta-size);
@@ -157,20 +172,71 @@
   color: var(--ui-text-primary);
 }
 
-/* Editor (906:19854): 14/1.6, two lines tall at rest. */
+/* The model · effort band is gone from the composer: one line, attach → editor
+   → send. It cost a whole row for two pills, and at a 640px conversation
+   column it could not fold into the editor's row without crushing the editor.
+   Model and effort stay switchable with /model and the command palette; the
+   status bar keeps reporting what is active. Below 34rem the compact trigger
+   sheet is the only model control, so it keeps its row. */
+@container portal-composer (min-width: 34rem) {
+  /* …unless the row is carrying an approval: that pill is actionable and must
+     never be hidden with the band. */
+  :root[data-shell='portal']
+    [data-redesigned-composer]
+    [data-slot='composer-model-row']:not(:has([data-testid='composer-approval-pill'])) {
+    display: none;
+  }
+}
+
+/* Belt and braces: the container query above depends on the card's measured
+   inline size, which reports 0 for a frame while the dock resizes — in that
+   frame the band reappears. Hide it outright; only an approval brings it back. */
+:root[data-shell='portal']
+  [data-redesigned-composer]
+  [data-slot='composer-model-row']:not(:has([data-testid='composer-approval-pill'])) {
+  display: none;
+}
+:root[data-shell='portal'] [data-redesigned-composer] [data-slot='composer-model-row'] {
+  min-height: 1.25rem;
+  gap: 0.25rem;
+}
+
+:root[data-shell='portal'] [data-redesigned-composer] [data-slot='composer-model-row'] button {
+  height: 1.25rem;
+  margin-block: 0;
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  padding-inline: 0.25rem;
+}
+
+/* The trailing cluster keeps one line: pills and send cluster shrink together
+   rather than wrapping into a second band. */
+:root[data-shell='portal']
+  [data-redesigned-composer]
+  [data-slot='composer-trailing-actions'] {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+/* Editor (906:19854): 14/1.6. One line at rest, growing with the draft. */
 :root[data-shell='portal'] [data-redesigned-composer] [data-slot='composer-rich-input'] {
   --conversation-text-base-size: 0.875rem;
-  min-height: 2lh;
+  min-height: 1.5lh;
   padding: 0;
   line-height: 1.6;
 }
 
 :root[data-shell='portal'] [data-redesigned-composer] .composer-input-row {
   flex: 1;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: 1fr auto;
-  grid-template-areas: 'input input' 'menu controls';
-  gap: var(--portal-composer-gap) 0.875rem;
+  /* One row: attach, editor, actions. The two-row stack ('input input' over
+     'menu controls') reserved a second 20px lane for the controls and pushed
+     the card to 148px for a single line of text. */
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto;
+  grid-template-areas: 'menu input controls';
+  align-items: center;
+  gap: 0;
+  column-gap: 0.5rem;
 }
 
 /* Action row (906:19857): plus 20 and mic 18 at a 38px pitch, then Send. */
@@ -190,7 +256,8 @@
 }
 
 :root[data-shell='portal'] [data-redesigned-composer] [data-slot='composer-leading-actions'] button {
-  margin-inline-start: -0.125rem;
+  /* Was -0.125rem, the same 44px-era optical pull. */
+  margin-inline-start: 0;
   color: var(--ui-text-secondary);
 }
 
