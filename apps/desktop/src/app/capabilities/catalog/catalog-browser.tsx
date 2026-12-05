@@ -95,15 +95,18 @@ function useDeferredCatalog(kind: CatalogKind, installedEntries: CatalogEntry[] 
   const feed = useCatalog(kind, !installedOnly)
   // Installed only: the library is neither fetched nor read, even where another page has cached it.
   const fetched = installedOnly ? undefined : feed.data
-  const isPending = !installedOnly && feed.isPending
+  const isPending = !installedOnly && feed.isPending && feed.fetchStatus !== 'paused'
   // Nor is its failure this page's: a library that failed to load elsewhere is not an error here.
   const error = installedOnly ? null : feed.error
   const { refetch } = feed
   const data = useDeferredValue(fetched, NO_ROWS)
   // Until the deferred feed lands, the installed rows alone would render a throwaway page of cards
   // (about a thousand nodes in the click's frame) that the feed replaces a moment later: the page
-  // holds its skeleton instead.
-  const feedPending = data === NO_ROWS && fetched !== undefined
+  // holds its skeleton instead. React drops the `NO_ROWS` initial value even while `fetched` is
+  // still undefined, so the initial fetch must count as pending directly rather than through the
+  // deferred sentinel. A paused first fetch is offline, not imminent content: installed rows stay
+  // available instead of hiding behind skeletons until connectivity returns.
+  const feedPending = isPending || (data === NO_ROWS && fetched !== undefined)
 
   return {
     data,

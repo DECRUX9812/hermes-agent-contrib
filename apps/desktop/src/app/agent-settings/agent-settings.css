@@ -523,6 +523,10 @@
   }
 }
 
+.agent-directory-card:only-child {
+  grid-column: 1 / -1;
+}
+
 .agent-directory-card {
   display: flex;
   min-width: 0;
