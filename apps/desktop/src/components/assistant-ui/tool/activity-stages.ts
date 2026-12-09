@@ -165,6 +165,15 @@ export function parseMcpToolIdentity(toolName: string, args?: unknown): McpToolI
   const firstLabel = labels.find(label => label.kind === 'connector' || label.kind === 'mcp')
 
   if (firstLabel) {
+    const parsedFromLabel = parseMcpToolIdentity(firstLabel.name)
+
+    if (parsedFromLabel) {
+      return {
+        ...parsedFromLabel,
+        kind: firstLabel.kind === 'connector' ? 'connector' : parsedFromLabel.kind
+      }
+    }
+
     const server = firstLabel.name.toLowerCase()
 
     return {

@@ -42,6 +42,26 @@ describe('parseMcpToolIdentity', () => {
     })
   })
 
+  it('extracts canonical server slug from bridged tool_call labels', () => {
+    const id = parseMcpToolIdentity('tool_call', {
+      hermes_tool_labels: [
+        {
+          app: 'GitHub',
+          kind: 'mcp',
+          name: 'mcp__github__list_issues',
+          text: 'List issues'
+        }
+      ]
+    })
+
+    expect(id).toEqual({
+      action: 'list issues',
+      displayName: 'GitHub',
+      kind: 'mcp',
+      server: 'github'
+    })
+  })
+
   it('returns null for built-in non-MCP tools', () => {
     expect(parseMcpToolIdentity('read_file')).toBeNull()
     expect(parseMcpToolIdentity('terminal')).toBeNull()
