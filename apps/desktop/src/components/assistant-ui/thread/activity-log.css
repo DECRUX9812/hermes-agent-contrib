@@ -1,0 +1,261 @@
+/* ============================================================================
+ * Inline Agent Activity Log — collapsible turn summary, semantic stage
+ * sub-groups, MCP/connector badges, memory provider pills, and timeline rail.
+ * Zero literal colors: every surface, hairline, and ink rides theme tokens.
+ * ============================================================================ */
+
+.activity-log-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  min-height: 1.875rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--ui-stroke-tertiary) 75%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--ui-bg-secondary) 72%, transparent);
+  color: var(--ui-text-secondary);
+  font-size: var(--conversation-tool-font-size, 0.8125rem);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.activity-log-header:hover,
+.activity-log-header:focus-visible {
+  background: var(--ui-bg-secondary);
+  border-color: var(--ui-stroke-secondary, var(--ui-stroke-tertiary));
+  color: var(--ui-text-primary);
+  outline: none;
+}
+
+[data-activity-open] > .activity-log-header {
+  background: color-mix(in srgb, var(--ui-bg-secondary) 92%, transparent);
+  color: var(--ui-text-primary);
+}
+
+.activity-log-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--ui-text-tertiary) 14%, transparent);
+  color: var(--ui-text-secondary);
+}
+
+.activity-log-status-error {
+  background: color-mix(in srgb, var(--destructive) 16%, transparent);
+  color: var(--destructive);
+}
+
+.activity-log-title {
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.activity-log-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  min-width: 0;
+  margin-left: 0.125rem;
+}
+
+.activity-log-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--ui-bg-tertiary) 70%, transparent);
+  color: var(--ui-text-tertiary);
+  font-size: calc(0.6875rem * var(--conversation-meta-scale, 1));
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.activity-log-pill[data-stage='memory'] {
+  background: color-mix(in srgb, var(--ui-purple) 14%, transparent);
+  color: color-mix(in srgb, var(--ui-purple) 78%, var(--ui-text-secondary));
+}
+
+.activity-log-pill[data-stage='mcp'] {
+  background: color-mix(in srgb, var(--ui-cyan) 14%, transparent);
+  color: color-mix(in srgb, var(--ui-cyan) 78%, var(--ui-text-secondary));
+}
+
+.activity-log-error-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+  color: var(--destructive);
+  font-size: calc(0.6875rem * var(--conversation-meta-scale, 1));
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.activity-log-chevron {
+  margin-left: 0.125rem;
+  flex-shrink: 0;
+  color: var(--ui-text-tertiary);
+  transition: transform 180ms ease;
+}
+
+/* Collapsible stage sub-groups inside a ToolRun */
+.activity-stage-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.activity-stage-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  max-width: 100%;
+  min-height: 1.625rem;
+  padding: 0.1875rem 0.4375rem 0.1875rem 0.25rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--conversation-tool-font-size, 0.8125rem);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  justify-self: start;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.activity-stage-header:hover,
+.activity-stage-header:focus-visible {
+  background: color-mix(in srgb, var(--ui-bg-tertiary) 55%, transparent);
+  color: var(--ui-text-primary);
+  outline: none;
+}
+
+.activity-stage-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: var(--ui-text-tertiary);
+}
+
+.activity-stage-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.activity-stage-error-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.375rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+  color: var(--destructive);
+  font-size: calc(0.65rem * var(--conversation-meta-scale, 1));
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.activity-stage-chevron {
+  flex-shrink: 0;
+  color: var(--ui-text-tertiary);
+  opacity: 0.7;
+  transition: transform 180ms ease, opacity 120ms ease;
+}
+
+.activity-stage-header:hover .activity-stage-chevron {
+  opacity: 1;
+}
+
+.activity-stage-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tool-row-gap, 0.1875rem);
+  margin-left: 0.6875rem;
+  margin-top: 0.125rem;
+  margin-bottom: 0.25rem;
+  padding-left: 0.875rem;
+  border-left: 1px solid color-mix(in srgb, var(--ui-stroke-tertiary) 85%, transparent);
+}
+
+/* Inline MCP / Connector server badge (clickable to customize icon) */
+.activity-mcp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  padding: 0.03125rem 0.375rem;
+  border: 1px solid color-mix(in srgb, var(--ui-stroke-tertiary) 80%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--ui-bg-secondary) 80%, transparent);
+  color: var(--ui-text-secondary);
+  font-size: calc(0.65rem * var(--conversation-meta-scale, 1));
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.activity-mcp-badge:hover,
+.activity-mcp-badge:focus-visible {
+  background: var(--ui-bg-tertiary);
+  border-color: var(--ui-stroke-secondary, var(--ui-stroke-tertiary));
+  color: var(--ui-text-primary);
+  outline: none;
+}
+
+/* Built-in & external memory provider badge */
+.activity-memory-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0.03125rem 0.4375rem;
+  border: 1px solid color-mix(in srgb, var(--ui-purple) 26%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--ui-purple) 11%, transparent);
+  color: color-mix(in srgb, var(--ui-purple) 78%, var(--ui-text-secondary));
+  font-size: calc(0.65rem * var(--conversation-meta-scale, 1));
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.activity-memory-badge[data-memory-provider='external'] {
+  border-color: color-mix(in srgb, var(--ui-cyan) 30%, transparent);
+  background: color-mix(in srgb, var(--ui-cyan) 12%, transparent);
+  color: color-mix(in srgb, var(--ui-cyan) 80%, var(--ui-text-secondary));
+}
+
+/* Subtle left rule on expanded reasoning bodies so thoughts align cleanly on the timeline */
+[data-slot='aui_thinking-body'] {
+  margin-left: 0.25rem;
+  padding-left: 0.75rem;
+  border-left: 1.5px solid color-mix(in srgb, var(--ui-stroke-tertiary) 75%, transparent);
+}

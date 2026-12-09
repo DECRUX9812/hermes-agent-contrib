@@ -64,7 +64,18 @@ import {
   setToolDisclosureOpen
 } from '@/store/tool-view'
 
+import {
+  type ActivityStageGroup,
+  classifyToolStage,
+  groupConsecutiveStages,
+  type McpToolIdentity,
+  parseMcpToolIdentity,
+  summarizeTurnActivity,
+  type TurnActivityOverview
+} from './activity-stages'
 import { isApprovalActivity, isCurrentTurnMessage } from './approval-activity'
+import { CustomMcpIconPicker, McpServerIcon } from './mcp-tool-icon'
+import { detectMemoryActivity } from './memory-activity'
 import {
   buildToolView,
   clampForDisplay,
@@ -242,6 +253,7 @@ function ToolGlyph({
   filePath,
   icon,
   legendary,
+  mcpIdentity,
   status
 }: {
   copy: ToolStatusCopy
@@ -249,10 +261,13 @@ function ToolGlyph({
   icon?: string
   /** Landed memory write — keep the brain glyph, tint it gold→purple. */
   legendary?: boolean
+  mcpIdentity?: McpToolIdentity | null
   status?: ToolStatus
 }) {
   const node = status ? (
     statusGlyph(status, copy)
+  ) : mcpIdentity ? (
+    <McpServerIcon identity={mcpIdentity} size={14} />
   ) : filePath ? (
     <FileTypeIcon className="text-(--ui-text-tertiary)" path={filePath} size="0.875rem" />
   ) : icon ? (
@@ -561,6 +576,9 @@ function ToolEntry({ part }: ToolEntryProps) {
   // Landed memory write gets gold→purple chrome instead of the plain scaffold grey.
   const memoryLegendary = !isPending && part.toolName === 'memory' && view.status === 'success'
   const memoryMetaClass = memoryLegendary ? 'tool-memory-legendary-meta' : undefined
+  const mcpIdentity = useMemo(() => parseMcpToolIdentity(part.toolName, part.args), [part.toolName, part.args])
+  const memoryActivity = useMemo(() => detectMemoryActivity(part.toolName, part.args), [part.toolName, part.args])
+  const toolStage = useMemo(() => classifyToolStage(part.toolName, part.args), [part.toolName, part.args])
 
   // The header trailing slot only carries the live duration timer while the
   // tool is running. The copy control used to live here too, but an
@@ -623,6 +641,7 @@ function ToolEntry({ part }: ToolEntryProps) {
       data-slot="tool-block"
       data-tool-open={open ? '' : undefined}
       data-tool-row=""
+      data-tool-stage={toolStage}
       ref={enterRef}
     >
       <div className={cn(open && 'border-b border-(--ui-stroke-tertiary) px-2 py-1.5')}>
@@ -652,6 +671,7 @@ function ToolEntry({ part }: ToolEntryProps) {
               filePath={isFileEdit ? view.subtitle : undefined}
               icon={view.icon}
               legendary={memoryLegendary}
+              mcpIdentity={mcpIdentity}
               status={leadingStatus(isPending, view.status)}
             />
             <ToolTitle
@@ -661,6 +681,18 @@ function ToolEntry({ part }: ToolEntryProps) {
               title={view.title}
               titleAction={view.titleAction}
             />
+            {mcpIdentity && <CustomMcpIconPicker identity={mcpIdentity} />}
+            {memoryActivity && (
+              <span
+                className="activity-memory-badge"
+                data-memory-provider={memoryActivity.builtin ? 'builtin' : 'external'}
+                data-slot="memory-provider-badge"
+              >
+                {memoryActivity.builtin && memoryActivity.target
+                  ? `${memoryActivity.provider} · ${memoryActivity.target}`
+                  : memoryActivity.provider}
+              </span>
+            )}
             {!isPending && view.countLabel && (
               <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)}>{view.countLabel}</span>
             )}
@@ -914,6 +946,7 @@ function ToolRunHeader({
   live,
   onToggle,
   open,
+  overview,
   startedAt,
   summary
 }: {
@@ -922,11 +955,14 @@ function ToolRunHeader({
   live: boolean
   onToggle?: () => void
   open: boolean
+  overview?: TurnActivityOverview
   startedAt?: number
   summary: string
 }) {
+  const hasError = Boolean(overview && overview.failedCount > 0)
+
   return (
-    <div data-conversation-scaffold="" data-tool-summary="">
+    <div data-activity-open={open ? '' : undefined} data-conversation-scaffold="" data-tool-summary="">
       <ScaffoldRow
         onToggle={onToggle}
         open={open}
@@ -937,9 +973,29 @@ function ToolRunHeader({
           </>
         }
       >
-        <FadeText className={cn(SCAFFOLD_LABEL_CLASS, 'truncate')}>
-          {live ? <span className="shimmer">{summary}</span> : summary}
-        </FadeText>
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden
+            className={cn('activity-log-status', hasError && 'activity-log-status-error')}
+          >
+            {live ? <GlyphSpinner /> : <Codicon name={hasError ? 'warning' : 'check'} size="0.75rem" />}
+          </span>
+          <FadeText className={cn(SCAFFOLD_LABEL_CLASS, 'truncate')}>
+            {live ? <span className="shimmer">{summary}</span> : summary}
+          </FadeText>
+          {overview && overview.pills.length > 0 && (
+            <span aria-hidden className="activity-log-pills">
+              {overview.pills.map(pill => (
+                <span className="activity-log-pill" data-stage={pill.stage} key={pill.stage}>
+                  {pill.label}
+                </span>
+              ))}
+            </span>
+          )}
+          {hasError && overview && (
+            <span className="activity-log-error-pill">{overview.failedCount} failed</span>
+          )}
+        </span>
       </ScaffoldRow>
     </div>
   )
@@ -955,6 +1011,8 @@ interface ToolRunState {
   firstCallId?: string
   key: string
   live: boolean
+  overview?: TurnActivityOverview
+  stages: readonly ActivityStageGroup[]
   startedAt?: number
   summary: string
 }
@@ -1025,6 +1083,8 @@ function useToolRun(startIndex: number, endIndex: number): ToolRunState {
           firstCallId: tools[0]?.toolCallId,
           key: `${state.message.id}:${tools[0]?.toolCallId ?? ''}`,
           live,
+          overview: tools.length > 0 ? summarizeTurnActivity(tools) : undefined,
+          stages: groupConsecutiveStages(tools, live),
           startedAt: timelineTools.reduce<number | undefined>(
             (earliest, tool) =>
               tool.timestamp === undefined
@@ -1057,6 +1117,60 @@ function useToolRun(startIndex: number, endIndex: number): ToolRunState {
  * the whole of it until the user opens it. `ToolEmbedContext` is false so each
  * row still owns its own chrome (timer / copy) when shown.
  */
+function ActivityStageSubgroup({
+  children,
+  group,
+  runKey
+}: PropsWithChildren<{
+  group: ActivityStageGroup
+  runKey: string
+}>) {
+  const stageDisclosureId = `activity-stage:${runKey}:${group.stage}:${group.tools[0]?.toolCallId ?? group.startIndex}`
+  const persistedOpen = useStore($toolDisclosureOpen(stageDisclosureId))
+  const open = persistedOpen ?? true
+
+  return (
+    <div
+      className="activity-stage-group"
+      data-activity-stage={group.stage}
+      data-activity-stage-open={open ? '' : undefined}
+    >
+      <button
+        aria-expanded={open}
+        className="activity-stage-header"
+        data-slot="activity-stage-toggle"
+        onClick={() => setToolDisclosureOpen(stageDisclosureId, !open)}
+        type="button"
+      >
+        <span aria-hidden className="activity-stage-icon">
+          {group.live ? (
+            <GlyphSpinner />
+          ) : group.mcpIdentity ? (
+            <McpServerIcon identity={group.mcpIdentity} size={13} />
+          ) : (
+            <ToolIcon name={group.icon} size="0.8125rem" />
+          )}
+        </span>
+        <span className={cn('activity-stage-title', group.live && 'shimmer')}>{group.summary}</span>
+        {group.failedCount > 0 && (
+          <span className="activity-stage-error-badge">{group.failedCount} failed</span>
+        )}
+        <Codicon
+          aria-hidden
+          className={cn('activity-stage-chevron', open && 'rotate-180')}
+          name="chevron-down"
+          size="0.75rem"
+        />
+      </button>
+      {open && (
+        <div className="activity-stage-rows" data-activity-stage-rows="">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const ToolRun: FC<PropsWithChildren<{ endIndex: number; startIndex: number }>> = ({
   children,
   endIndex,
@@ -1064,10 +1178,19 @@ const ToolRun: FC<PropsWithChildren<{ endIndex: number; startIndex: number }>> =
 }) => {
   const messageRunning = useAuiState(selectMessageRunning)
 
-  const { completedAt, count, entryIds, firstCallId, key, live, startedAt, summary, approvalActivity } = useToolRun(
-    startIndex,
-    endIndex
-  )
+  const {
+    completedAt,
+    count,
+    entryIds,
+    firstCallId,
+    key,
+    live,
+    overview,
+    stages,
+    startedAt,
+    summary,
+    approvalActivity
+  } = useToolRun(startIndex, endIndex)
 
   const sessionId = useStore(useSessionView().$runtimeId)
   const approval = useStore(useMemo(() => sessionApprovalRequest(sessionId), [sessionId]))
@@ -1080,6 +1203,29 @@ const ToolRun: FC<PropsWithChildren<{ endIndex: number; startIndex: number }>> =
   const expanded = count < 2 || (persistedOpen ?? rowOpen)
   const collapsed = representedByApproval && !rowOpen && !persistedOpen
   const reduced = useReducedMotion()
+
+  const childRows = Children.toArray(children)
+  const useStageSubgroups = childRows.length === count && stages.some(stage => stage.tools.length >= 2)
+
+  const renderedChildren = useStageSubgroups
+    ? stages.map(group => {
+        const groupRows = childRows.slice(group.startIndex, group.endIndex + 1)
+
+        if (group.tools.length < 2) {
+          return <Fragment key={`single:${group.startIndex}`}>{groupRows}</Fragment>
+        }
+
+        return (
+          <ActivityStageSubgroup
+            group={group}
+            key={`stage:${group.stage}:${group.tools[0]?.toolCallId ?? group.startIndex}`}
+            runKey={key}
+          >
+            {groupRows}
+          </ActivityStageSubgroup>
+        )
+      })
+    : children
 
   // The original runtime stays mounted while its summary owns the activity.
   // Reveal its footprint gradually when the last approval clears, instead of
@@ -1104,12 +1250,13 @@ const ToolRun: FC<PropsWithChildren<{ endIndex: number; startIndex: number }>> =
             live={live}
             onToggle={() => setToolDisclosureOpen(disclosureId, !expanded)}
             open={expanded}
+            overview={overview}
             startedAt={startedAt}
             summary={summary}
           />
         )}
         {count > 1 && live && !expanded && <ToolRunTicker>{children}</ToolRunTicker>}
-        {expanded && <div className="grid min-w-0 max-w-full gap-(--tool-row-gap)">{children}</div>}
+        {expanded && <div className="grid min-w-0 max-w-full gap-(--tool-row-gap)">{renderedChildren}</div>}
       </motion.div>
     </ToolRunDisclosureContext.Provider>
   )
