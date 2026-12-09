@@ -574,11 +574,12 @@ function ToolEntry({ part }: ToolEntryProps) {
   const showDiffStats = !isPending && Boolean(diffStats && (diffStats.added > 0 || diffStats.removed > 0))
 
   // Landed memory write gets gold→purple chrome instead of the plain scaffold grey.
-  const memoryLegendary = !isPending && part.toolName === 'memory' && view.status === 'success'
+  const rawToolName = part.innerToolName || part.toolName
+  const memoryLegendary = !isPending && rawToolName === 'memory' && view.status === 'success'
   const memoryMetaClass = memoryLegendary ? 'tool-memory-legendary-meta' : undefined
-  const mcpIdentity = useMemo(() => parseMcpToolIdentity(part.toolName, part.args), [part.toolName, part.args])
-  const memoryActivity = useMemo(() => detectMemoryActivity(part.toolName, part.args), [part.toolName, part.args])
-  const toolStage = useMemo(() => classifyToolStage(part.toolName, part.args), [part.toolName, part.args])
+  const mcpIdentity = useMemo(() => parseMcpToolIdentity(rawToolName, part.args), [rawToolName, part.args])
+  const memoryActivity = useMemo(() => detectMemoryActivity(rawToolName, part.args), [rawToolName, part.args])
+  const toolStage = useMemo(() => classifyToolStage(rawToolName, part.args), [rawToolName, part.args])
 
   // The header trailing slot only carries the live duration timer while the
   // tool is running. The copy control used to live here too, but an
