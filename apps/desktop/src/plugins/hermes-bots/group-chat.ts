@@ -17,6 +17,7 @@ import type { GroupEngine } from './group-engine'
 import { gatewayGroupEngine, gatewayGroupIdentityConflicts, stickyGroupEngine } from './group-engine'
 import { notifyUserTagged, textTagsUser } from './group-mentions'
 import { groupMemberReferencesConnection, markOrphanedGroupMemberDescriptor } from './hygiene'
+import { botsText } from './i18n'
 import { displayName } from './labels'
 import { botRosterMeta } from './routing'
 import { getPluginCtx } from './shared'
@@ -1734,7 +1735,7 @@ export function appendGroupChatEntry(
 
   // Needs-you: a member addressing @user badges the group, and the first
   // tag until seen also toasts — unless this room is already on screen here.
-  if (from.kind === 'member' && textTagsUser(entry.text) && !$groupNeedsYou.get()[group]) {
+  if (from.kind === 'member' && textTagsUser(entry.text, [botsText().group.you]) && !$groupNeedsYou.get()[group]) {
     $groupNeedsYou.set({
       ...$groupNeedsYou.get(),
       [group]: true

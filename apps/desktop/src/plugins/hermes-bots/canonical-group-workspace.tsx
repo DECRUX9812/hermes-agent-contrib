@@ -763,7 +763,8 @@ function CanonicalRoomView({ binding: initialBinding, visible, onBack, onReplace
     onOpen: () => openGroupChat(canonicalGroupKey(binding, binding.roomId), 'key'),
     refreshEvents: () => { void refresh() },
     roomName: binding.roomName,
-    visible
+    visible,
+    youLabel: labels.you
   })
 
   // The Bots list row reads this room's live state while it is open, and forgets it once it closes.

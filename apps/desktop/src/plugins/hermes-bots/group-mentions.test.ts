@@ -12,10 +12,19 @@ describe('textTagsUser', () => {
     expect(textTagsUser('ping @you when it lands')).toBe(true)
   })
 
+  it('recognizes the human by their display name and localized label', () => {
+    expect(textTagsUser('@Morgan please take a look', ['Morgan Patel'])).toBe(true)
+    expect(textTagsUser('@morgan please', ['Morgan'])).toBe(true)
+    expect(textTagsUser('@Vous regardez', ['Vous'])).toBe(true)
+    // Without the name supplied, a bare name is prose, not a tag.
+    expect(textTagsUser('@Morgan please take a look')).toBe(false)
+  })
+
   it('ignores ordinary prose and longer handles', () => {
     expect(textTagsUser('thank you both')).toBe(false)
     expect(textTagsUser('@username is someone else entirely')).toBe(false)
     expect(textTagsUser('mail user@example.com instead')).toBe(false)
+    expect(textTagsUser('ops@user.example is an address, not a tag')).toBe(false)
     expect(textTagsUser('')).toBe(false)
     expect(textTagsUser(undefined)).toBe(false)
     expect(textTagsUser(null)).toBe(false)
@@ -48,6 +57,13 @@ describe('scanUserTags', () => {
 
     // History seeded before watching stays silent, however old the tag is.
     expect(scanUserTags(events, new Set(events.map(event => event.seq))).tags).toEqual([])
+  })
+
+  it('scans tag the human by a supplied display name', () => {
+    const events = [member(7, '@Morgan, your call when ready')]
+
+    expect(scanUserTags(events, new Set(), ['Morgan Patel']).tags.map(tag => tag.seq)).toEqual([7])
+    expect(scanUserTags(events, new Set()).tags).toEqual([])
   })
 
   it('reads the content field when text is absent', () => {

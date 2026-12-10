@@ -611,6 +611,28 @@ def check_discord_requirements() -> bool:
     return True
 
 
+_ROOM_USER_TAG_RE = re.compile(r"(?<![\w@])@(?:user|you)\b", re.IGNORECASE)
+_CODE_SPAN_RE = re.compile(r"(```.*?```|`[^`\n]*`)", re.DOTALL)
+
+
+def rewrite_room_user_mention(content: str, user_id: Optional[str]) -> str:
+    """Rewrite the group-room human tag to a real Discord ping.
+
+    Group-room prompts teach bots to address the human as ``@user``; typed as
+    plain text Discord renders it verbatim — no hyperlink, no ping. With one
+    unambiguous operator user id, the tag tokens become ``<@id>`` mentions
+    (user pings are allowed by default, see ``_build_allowed_mentions``).
+    Code spans are left literal: discussing the convention must not ping.
+    """
+    if not user_id or not content:
+        return content
+    parts = _CODE_SPAN_RE.split(content)
+    return "".join(
+        part if _CODE_SPAN_RE.match(part) else _ROOM_USER_TAG_RE.sub(f"<@{user_id}>", part)
+        for part in parts
+    )
+
+
 def _build_allowed_mentions(extra: Optional[dict] = None):
     """Build Discord ``AllowedMentions`` denying @everyone/@here/roles by default (any LLM output
     with ``@everyone`` would otherwise ping the server); user / replied-user pings stay on.
@@ -4243,11 +4265,22 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         if self._username_resolved_ids:
             print(f"[{self.name}] Updated DISCORD_ALLOWED_USERS with {len(self._username_resolved_ids)} resolved ID(s)")
 
+    def _sole_allowed_user_id(self) -> Optional[str]:
+        """The one configured operator user id, when the allowlist names exactly
+        one — the only case a `@user` tag can be rewritten unambiguously."""
+        ids = {
+            str(uid) for uid in (getattr(self, "_allowed_user_ids", None) or set())
+            if str(uid).isdigit()
+        }
+        return next(iter(ids)) if len(ids) == 1 else None
+
     def format_message(self, content: str) -> str:
-        """Format for Discord: GFM tables become bullet lists (Discord doesn't render pipe tables)."""
+        """Format for Discord: GFM tables become bullet lists (Discord doesn't render pipe tables),
+        and a group-room `@user`/`@you` tag addressed to the sole configured operator becomes a
+        real `<@id>` ping (plain `@name` text never hyperlinks or notifies in Discord)."""
         if not content:
             return content
-        return convert_table_to_bullets(content)
+        return rewrite_room_user_mention(convert_table_to_bullets(content), self._sole_allowed_user_id())
 
     async def _defer_unless_expired(self, interaction: discord.Interaction, warn_fmt: str, *warn_args) -> bool:
         """Ephemeral defer(); False (after a warning) when the interaction token already expired

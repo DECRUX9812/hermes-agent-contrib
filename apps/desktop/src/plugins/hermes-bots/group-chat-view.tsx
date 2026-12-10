@@ -1431,8 +1431,8 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
 
   // #91359: recognized @mentions render as inline references; recomputed
   // when the roster or the translated tooltip labels change.
-  const mentionComponents = useMemo(() => groupMentionComponents(members, b.group), [members, b.group])
-  const mentionText = useMemo(() => groupMentionText(members, b.group), [members, b.group])
+  const mentionComponents = useMemo(() => groupMentionComponents(members, b.group, b.group.you), [members, b.group])
+  const mentionText = useMemo(() => groupMentionText(members, b.group, b.group.you), [members, b.group])
 
   // #89883: answer ONE bot from its message. Seeds `@tag ` into the composer
   // that owns this entry's thread — the open reply box when it is this

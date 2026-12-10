@@ -215,14 +215,20 @@ export function CanonicalGroupHistory({ accentFor, avatarFor, binding, events, m
 
   const roster = new Map([...historical, ...members].map(member => [member.member_id, member]))
   const attributedMembers = [...roster.values()]
+  // The human's own name in this room (other clients stamp it on their
+  // messages) — bots tag it forms render as mentions too, not just @user/@you.
+  const humanName = useMemo(() =>
+    events.find(event => event.actor?.kind === 'user' && event.actor.display_name)?.actor?.display_name?.trim().split(/\s+/)[0],
+  [events])
   const mentionText = useMemo(() => {
     if (!members.length) {return undefined}
 
     return groupMentionText(
       members.map(member => ({ name: member.handle || member.profile || member.member_id })),
-      { mentionBot: b.group.mentionBot, mentionEveryone: b.group.mentionEveryone, mentionUser: labels.you }
+      { mentionBot: b.group.mentionBot, mentionEveryone: b.group.mentionEveryone, mentionUser: labels.you },
+      humanName
     )
-  }, [b.group.mentionBot, b.group.mentionEveryone, labels.you, members])
+  }, [b.group.mentionBot, b.group.mentionEveryone, humanName, labels.you, members])
   const maxContinues = pause?.maxContinues
   const pauses = useMemo(() => typeof maxContinues === 'number' ? pausedDiscussions(events, maxContinues) : undefined, [events, maxContinues])
   const toolRecords = useMemo(() => ToolRecordRows ? toolRecordsByMessage(events) : undefined, [events])

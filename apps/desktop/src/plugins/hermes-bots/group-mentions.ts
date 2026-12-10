@@ -14,12 +14,21 @@ import type { CanonicalGroupBinding, CanonicalRoomMember } from './canonical-gro
 import { $groupNeedsYou } from './group-chat'
 import { botsText } from './i18n'
 
-/** A member addressing the human tags them `@user` (legacy prompt convention);
- *  `@you` is the same tag in the form an unbriefed bot reaches for. */
-const USER_TAG = /@(?:user|you)\b/i
+/** A member addressing the human tags them `@user` (the prompts' convention);
+ *  `@you` and the human's own display name are the same tag in the forms an
+ *  unbriefed bot reaches for — all three ping, and all three render as a
+ *  mention (see group-mention-text). Extra names are reduced to their first
+ *  word, slugged, so `Ritesh Patel` tags as `@Ritesh`. */
+export function textTagsUser(text: string | null | undefined, extraNames: readonly (null | string | undefined)[] = []): boolean {
+  const forms = new Set(['user', 'you'])
 
-export function textTagsUser(text: string | null | undefined): boolean {
-  return USER_TAG.test(text || '')
+  for (const name of extraNames) {
+    const form = (name || '').trim().split(/\s+/)[0]?.toLowerCase().replace(/[^a-z0-9._-]/g, '').replace(/\./g, '\\.')
+
+    if (form) {forms.add(form)}
+  }
+
+  return new RegExp(`(?:^|[^a-z0-9._@])@(?:${[...forms].join('|')})\\b`, 'i').test(text || '')
 }
 
 /** The toast for a fresh tag: who tagged you and where, in their lane color,
@@ -61,7 +70,7 @@ export interface UserTagScanEvent {
 /** The member events in this batch that tag the user and were not already
  *  accounted for in `seen`, plus the next seen set (every event accounted,
  *  tagged or not, so history replay and re-renders never re-alert). */
-export function scanUserTags<T extends UserTagScanEvent>(events: readonly T[], seen: ReadonlySet<number>): { seen: Set<number>; tags: T[] } {
+export function scanUserTags<T extends UserTagScanEvent>(events: readonly T[], seen: ReadonlySet<number>, extraNames: readonly (null | string | undefined)[] = []): { seen: Set<number>; tags: T[] } {
   const next = new Set(seen)
   const tags: T[] = []
 
@@ -69,7 +78,7 @@ export function scanUserTags<T extends UserTagScanEvent>(events: readonly T[], s
     if (next.has(event.seq)) {continue}
     next.add(event.seq)
 
-    if (event.actor?.kind === 'member' && textTagsUser(event.payload.text ?? event.payload.content)) {
+    if (event.actor?.kind === 'member' && textTagsUser(event.payload.text ?? event.payload.content, extraNames)) {
       tags.push(event)
     }
   }
@@ -83,7 +92,7 @@ export function scanUserTags<T extends UserTagScanEvent>(events: readonly T[], s
  *  Returns whether an unseen tag is outstanding, for the room's live
  *  needs-you state. History present at mount is seeded silently — opening a
  *  room with old tags in it must not ping for them. */
-export function useGroupUserTagAlerts({ accentFor, binding, events, members, onOpen, refreshEvents, roomName, visible }: {
+export function useGroupUserTagAlerts({ accentFor, binding, events, members, onOpen, refreshEvents, roomName, visible, youLabel }: {
   accentFor?: (name: string) => string | undefined
   binding: CanonicalGroupBinding
   events: readonly UserTagScanEvent[]
@@ -94,6 +103,8 @@ export function useGroupUserTagAlerts({ accentFor, binding, events, members, onO
   refreshEvents?: () => void
   roomName?: string
   visible: boolean
+  /** The localized "You" label — bots tag this form too. */
+  youLabel?: string
 }): boolean {
   const [mentioned, setMentioned] = useState(false)
   const seenRef = useRef<null | Set<number>>(null)
@@ -134,7 +145,14 @@ export function useGroupUserTagAlerts({ accentFor, binding, events, members, onO
       return
     }
 
-    const { seen, tags } = scanUserTags(events, seenRef.current)
+    // The human's tag names: the localized label plus however they appear in
+    // their own messages here (other clients stamp a display name).
+    const names = [youLabel]
+    for (const event of events) {
+      if (event.actor?.kind === 'user' && event.actor.display_name) {names.push(event.actor.display_name)}
+    }
+
+    const { seen, tags } = scanUserTags(events, seenRef.current, names)
     seenRef.current = seen
 
     for (const tag of tags) {
@@ -155,7 +173,7 @@ export function useGroupUserTagAlerts({ accentFor, binding, events, members, onO
         onOpen
       })
     }
-  }, [accentFor, events, key, members, onOpen, roomName])
+  }, [accentFor, events, key, members, onOpen, roomName, youLabel])
 
   return mentioned
 }

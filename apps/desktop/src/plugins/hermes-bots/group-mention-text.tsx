@@ -23,11 +23,13 @@ export type GroupMentionKind = 'agent' | 'broadcast' | 'human'
 
 const MENTION = /@([a-z0-9][a-z0-9._-]*)/gi
 
-/** What a lone `@token` means in this room, or null when routing ignores it. */
-export function classifyGroupMention(token: string, members: GroupMember[]): GroupMentionKind | null {
+/** What a lone `@token` means in this room, or null when routing ignores it.
+ *  The human answers to `user`, `you`, and their own display name when the
+ *  caller knows it — bots reach for all three forms. */
+export function classifyGroupMention(token: string, members: GroupMember[], humanName?: string): GroupMentionKind | null {
   const handle = token.toLowerCase()
 
-  if (handle === 'user') {
+  if (handle === 'user' || handle === 'you' || (humanName && handle === humanName.toLowerCase())) {
     return 'human'
   }
 
@@ -47,12 +49,12 @@ const TITLE_KEYS = {
 } as const
 
 /** Split one text node into prose and recognized mention spans. */
-export function renderGroupMentionText(text: string, members: GroupMember[], labels: MentionLabels): ReactNode {
+export function renderGroupMentionText(text: string, members: GroupMember[], labels: MentionLabels, humanName?: string): ReactNode {
   const parts: ReactNode[] = []
   let last = 0
 
   for (const match of text.matchAll(MENTION)) {
-    const kind = classifyGroupMention(match[1], members)
+    const kind = classifyGroupMention(match[1], members, humanName)
 
     if (!kind) {
       continue
@@ -83,15 +85,15 @@ export function renderGroupMentionText(text: string, members: GroupMember[], lab
   return <Fragment>{parts}</Fragment>
 }
 
-function mapTextChildren(children: ReactNode, members: GroupMember[], labels: MentionLabels): ReactNode {
-  return Children.map(children, child => (typeof child === 'string' ? renderGroupMentionText(child, members, labels) : child))
+function mapTextChildren(children: ReactNode, members: GroupMember[], labels: MentionLabels, humanName?: string): ReactNode {
+  return Children.map(children, child => (typeof child === 'string' ? renderGroupMentionText(child, members, labels, humanName) : child))
 }
 
 /** `decorateText` hook for the shell's `MessageTextContent`: the same
  *  splitter, applied to the direct text nodes of its paragraph-level
  *  containers (p / li / td). */
-export function groupMentionText(members: GroupMember[], labels: MentionLabels) {
-  return (children: ReactNode) => mapTextChildren(children, members, labels)
+export function groupMentionText(members: GroupMember[], labels: MentionLabels, humanName?: string) {
+  return (children: ReactNode) => mapTextChildren(children, members, labels, humanName)
 }
 
 /** Streamdown `components` override (older shells without
@@ -99,10 +101,10 @@ export function groupMentionText(members: GroupMember[], labels: MentionLabels) 
  *  their direct text nodes through the mention splitter. Nested inline
  *  markup (bold, links) and code stay as Streamdown produced them, so a
  *  mention inside a backtick span is left literal on purpose. */
-export function groupMentionComponents(members: GroupMember[], labels: MentionLabels) {
+export function groupMentionComponents(members: GroupMember[], labels: MentionLabels, humanName?: string) {
   return {
-    li: ({ children, ...props }: ComponentProps<'li'>) => <li {...props}>{mapTextChildren(children, members, labels)}</li>,
-    p: ({ children, ...props }: ComponentProps<'p'>) => <p {...props}>{mapTextChildren(children, members, labels)}</p>,
-    td: ({ children, ...props }: ComponentProps<'td'>) => <td {...props}>{mapTextChildren(children, members, labels)}</td>
+    li: ({ children, ...props }: ComponentProps<'li'>) => <li {...props}>{mapTextChildren(children, members, labels, humanName)}</li>,
+    p: ({ children, ...props }: ComponentProps<'p'>) => <p {...props}>{mapTextChildren(children, members, labels, humanName)}</p>,
+    td: ({ children, ...props }: ComponentProps<'td'>) => <td {...props}>{mapTextChildren(children, members, labels, humanName)}</td>
   }
 }
