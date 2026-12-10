@@ -120,7 +120,8 @@ import {
   updateGroupComposerDraft
 } from './group-panes'
 import type { GroupComposerDraft, GroupDraftSetter } from './group-panes'
-import { ROOM_AVATAR_SIZE, ROOM_COMPOSER_AREAS, ROOM_COMPOSER_INPUT_CLASS, RoomComposer, RoomHeader, RoomMessage } from './group-room-ui'
+import { useRoomAccentFor } from './group-room-avatar'
+import { ROOM_AVATAR_SIZE, ROOM_COMPOSER_AREAS, ROOM_COMPOSER_INPUT_CLASS, RoomComposer, RoomHeader, roomLaneStyle, RoomMessage, roomNameStyle } from './group-room-ui'
 import { groupReplyMentionTag, sendToGroupChat, stopGroupThread } from './group-rounds'
 import { clearGroupClarify, renameGroupClarify } from './group-turns'
 import { botsText, useBots } from './i18n'
@@ -688,17 +689,44 @@ function groupGatePlan({ mode, unavailable, lookup, props, route, canonical, ope
     problem: elsewhere.length ? canonical.otherConnections.replace('{connections}', elsewhere.join(', ')) : '' }
 }
 
+/** The lane color of one speaker — the same color their face wears — or none for the human. */
+function laneSpeakerAccent(name: string, meta: BotMeta | null | undefined, isUser: boolean) {
+  return isUser ? undefined : avatarColor(botAppearance(name, meta).color, name)
+}
+
+/** Whether `entry` continues the lane above: the same speaker (kind, name and
+ *  connection), optionally in the same thread. `prev` is undefined at the log's head. */
+function continuesLane(prev: GroupMessage | undefined, entry: GroupMessage, threadOf?: (message: GroupMessage) => string) {
+  return Boolean(prev)
+    && prev!.from.kind === entry.from.kind
+    && prev!.from.name === entry.from.name
+    && (prev!.from.source || '') === (entry.from.source || '')
+    && (!threadOf || threadOf(prev!) === threadOf(entry))
+}
+
 /** A classic room's earlier messages under the gate: read only and fully inert (no MEDIA:, file or
  *  session resolution, no directive cards; only a public web link opens, on a click). */
 function GateEarlierMessages({ room, labels }: { room: GroupChatRoom | undefined; labels: CanonicalGroupMessages }) {
+  const accentFor = useRoomAccentFor()
+
   if (!room?.log?.length) {return null}
 
-  return <section aria-label={labels.earlierMessages} className="grid gap-2 border-t border-(--ui-stroke-secondary) pt-3">
-    <p className="text-xs text-(--ui-text-tertiary)">{labels.earlierMessages}</p>
-    {room.log.map((entry, index) => <div className="grid gap-0.5 text-xs" data-selectable-text="true" key={entry.id ?? `${entry.at}:${index}`}>
-      <strong className="text-[0.7rem] font-semibold">{entry.from.kind === 'user' ? labels.you : entry.from.name}</strong>
-      {MessageTextContent ? <MessageTextContent media={false} previewOnly text={entry.text} /> : entry.text}
-    </div>)}
+  // The same lanes as the live room (RoomMessage): one speaker's consecutive
+  // lines sit tight in one tinted bubble, a new speaker opens the next lane.
+  return <section aria-label={labels.earlierMessages} className="border-t border-(--ui-stroke-secondary) pt-3">
+    <p className="mb-2 text-xs text-(--ui-text-tertiary)">{labels.earlierMessages}</p>
+    {room.log.map((entry, index) => {
+      const grouped = continuesLane(room.log[index - 1], entry)
+      const isUser = entry.from.kind === 'user'
+      const name = isUser ? labels.you : entry.from.name
+      const accent = isUser ? undefined : accentFor(entry.from.name)
+
+      return <div className={cn('grid w-fit max-w-full gap-0.5 rounded-2xl border px-3 py-2 text-xs', grouped ? 'mt-1.5' : 'mt-4 first:mt-0', !accent && 'border-(--ui-stroke-tertiary) bg-(--ui-bg-secondary)')}
+        data-room-lane={grouped ? 'continuation' : 'start'} data-selectable-text="true" key={entry.id ?? `${entry.at}:${index}`} style={roomLaneStyle(accent)}>
+        <strong className={grouped ? 'sr-only text-[0.7rem] font-semibold' : 'text-[0.7rem] font-semibold'} style={roomNameStyle(accent)}>{name}</strong>
+        {MessageTextContent ? <MessageTextContent media={false} previewOnly text={entry.text} /> : entry.text}
+      </div>
+    })}
   </section>
 }
 
@@ -1452,6 +1480,9 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
     const isUser = entry.from.kind === 'user'
     const meta = groupTranscriptSpeakerMeta(entry, members, allMeta, liveRoster)
 
+    // Lane continuation: same speaker in the same thread as the entry above.
+    const grouped = continuesLane(room.log[index - 1], entry, groupThreadOf)
+
     // Match this speaker back to its member descriptor so display
     // names and disambiguating handles come from the roster (the
     // primary "default" profile renders as Hermes, remote dupes
@@ -1494,6 +1525,7 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
       </>
     ) : undefined
 
+    const accent = laneSpeakerAccent(entry.from.name, meta, isUser)
     const author = isUser ? (
       label
     ) : (
@@ -1502,6 +1534,7 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
           className="text-left text-[0.8125rem] font-semibold text-foreground"
           onClick={() => setRevealedSpeaker(revealed ? null : entryKey)}
           size="inline"
+          style={roomNameStyle(accent)}
           variant="text"
         >
           {label}
@@ -1511,9 +1544,11 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
 
     return (
       <RoomMessage
+        accent={accent}
         actions={actions}
         author={author}
         avatar={isUser ? undefined : speakerFace(entry.from.name, meta)}
+        grouped={grouped}
         isUser={isUser}
         key={entryKey}
         timestampMs={entry.at}

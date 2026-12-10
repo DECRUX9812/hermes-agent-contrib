@@ -178,45 +178,91 @@ export function MemberStatusChip({ avatar, badge, labels, name, phase, status: g
 export const ROOM_AVATAR_SIZE = 28
 const AVATAR_COLUMN = 'w-7 shrink-0'
 
-/** One transcript row matching regular chat: the human user's bubble sits right-aligned
- *  (identical to regular chat's `.composer-human-message` with no left avatar gutter), while
- *  bots sit left-aligned with their circular orb avatar, display name, `@handle`, and bare
- *  markdown prose. */
-export function RoomMessage({ actions, author, avatar, badge, children, handle, isUser = false, timestampMs }: {
-  actions?: ReactNode; author?: ReactNode; avatar?: ReactNode; badge?: ReactNode; children: ReactNode; handle?: string; isUser?: boolean; timestampMs?: number
-}) {
+/** The lane tint for one speaker: their own color at a whisper over the neutral
+ *  bubble surface, with a slightly stronger wash for the border. Color is a
+ *  redundant cue only: the avatar, name and handle always carry who spoke, so a
+ *  wash nobody can tell apart (or a color-vision difference) still reads correctly. */
+export function roomLaneStyle(accent: string | undefined) {
+  return accent
+    ? {
+        background: `color-mix(in srgb, ${accent} 9%, var(--ui-bg-secondary))`,
+        borderColor: `color-mix(in srgb, ${accent} 22%, var(--ui-stroke-tertiary))`
+      }
+    : {}
+}
+
+/** A speaker name in their lane color, mixed toward the text color so a dark or
+ *  pale pick stays readable on either theme — the group's WhatsApp-style cue. */
+export function roomNameStyle(accent: string | undefined) {
+  return accent ? { color: `color-mix(in srgb, ${accent} 70%, var(--ui-text-primary))` } : undefined
+}
+
+/** One transcript row in a room lane. In a one-to-one chat the speaker is known, so
+ *  the assistant's prose can sit bare; in a room it cannot — turn-taking is the whole
+ *  reading problem. So a member's turn is a contained bubble in that member's lane
+ *  color (avatar + name + handle above it, as §1:1's user bubble sits right-aligned
+ *  with no left gutter), and consecutive messages from the same speaker collapse into
+ *  one lane: no repeated avatar/name, tight spacing, merged corners. A speaker change
+ *  opens the next lane with a clear gap — the line between turns a wall of bare prose
+ *  never drew. `grouped` is the caller saying "the row above is this same speaker". */
+interface RoomMessageProps {
+  /** The speaker's own color (their avatar color), tinting the bubble lane. */
+  accent?: string
+  actions?: ReactNode; author?: ReactNode; avatar?: ReactNode; badge?: ReactNode; children: ReactNode
+  /** Continuation of the lane above: same speaker, same thread, nothing between. */
+  grouped?: boolean
+  handle?: string; isUser?: boolean; timestampMs?: number
+}
+
+export function RoomMessage(props: RoomMessageProps) {
   const { locale } = useI18n()
+  const { grouped = false, isUser = false, timestampMs } = props
   const timeNode = typeof timestampMs === 'number' && Number.isFinite(timestampMs)
     ? <time className="shrink-0 text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)" dateTime={new Date(timestampMs).toISOString()}>{relativeTime(timestampMs, undefined, locale)}</time>
     : null
+  const laneProps = { ...props, grouped, lane: grouped ? 'continuation' : 'start', timeNode }
 
-  if (isUser) {
-    return <div className="group/room-message flex flex-col items-end py-2.5" data-room-message="user">
-      <div className="mb-1 flex max-w-[min(100%,max(23.75rem,60%))] items-center justify-end gap-1.5" data-room-message-meta="">
-        {actions && <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/room-message:opacity-100 focus-within:opacity-100" data-room-message-actions="">{actions}</div>}
-        {author && <span className="truncate text-[length:calc(0.75rem*var(--conversation-meta-scale,1))] leading-[calc(1rem*var(--conversation-meta-scale,1))] font-medium text-(--ui-text-tertiary)">{author}</span>}
-        {badge}
-        {timeNode}
-      </div>
-      <div className={cn(ROOM_TEXT_SCALE, 'composer-human-message wrap-anywhere w-fit max-w-[min(100%,max(23.75rem,60%))] min-w-0 rounded-xl border border-(--ui-stroke-tertiary) bg-(--dt-user-bubble) px-3 py-2 text-left text-pretty text-[length:var(--conversation-text-font-size)] leading-(--dt-line-height) text-foreground [&_pre]:whitespace-pre-wrap')} data-selectable-text="true" dir="auto">
-        {children}
-      </div>
+  return isUser ? <RoomUserMessage {...laneProps} /> : <RoomMemberMessage {...laneProps} />
+}
+
+/** The human's lane: the regular chat's right-aligned bubble, grouped with the same rhythm.
+ *  A continuation drops its meta row entirely; its actions float over the bubble on hover. */
+function RoomUserMessage({ actions, author, badge, children, grouped, lane, timeNode }: RoomMessageProps & { lane: string; timeNode: ReactNode }) {
+  return <div className={cn('group/room-message relative flex flex-col items-end pb-1', grouped ? 'pt-1' : 'pt-4')} data-room-lane={lane} data-room-message="user">
+    {grouped && <span className="sr-only">{author}{badge}</span>}
+    {grouped && actions && <div className="absolute right-0 top-0 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/room-message:opacity-100 focus-within:opacity-100" data-room-message-actions="">{actions}</div>}
+    {!grouped && <div className="mb-1 flex max-w-[min(100%,max(23.75rem,60%))] items-center justify-end gap-1.5" data-room-message-meta="">
+      {actions && <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/room-message:opacity-100 focus-within:opacity-100" data-room-message-actions="">{actions}</div>}
+      {author && <span className="truncate text-[length:calc(0.75rem*var(--conversation-meta-scale,1))] leading-[calc(1rem*var(--conversation-meta-scale,1))] font-medium text-(--ui-text-tertiary)">{author}</span>}
+      {badge}
+      {timeNode}
+    </div>}
+    <div className={cn(ROOM_TEXT_SCALE, 'composer-human-message wrap-anywhere w-fit max-w-[min(100%,max(23.75rem,60%))] min-w-0 rounded-xl border border-(--ui-stroke-tertiary) bg-(--dt-user-bubble) px-3 py-2 text-left text-pretty text-[length:var(--conversation-text-font-size)] leading-(--dt-line-height) text-foreground [&_pre]:whitespace-pre-wrap')} data-selectable-text="true" dir="auto">
+      {children}
     </div>
-  }
+  </div>
+}
 
+/** A member's lane: avatar + name (in their color) + handle, then their turn in their
+ *  own tinted bubble. A continuation drops the meta row entirely — no repeated
+ *  avatar/name and no reserved header space — with actions floating over the bubble on hover. */
+function RoomMemberMessage({ accent, actions, author, avatar, badge, children, grouped, handle, lane, timeNode }: RoomMessageProps & { lane: string; timeNode: ReactNode }) {
   const showHandle = Boolean(handle && typeof author === 'string' && author.trim().toLowerCase() !== handle.trim().toLowerCase() && !author.includes(`@${handle}`))
 
-  return <div className="group/room-message flex items-start gap-3 py-2.5" data-room-message="member">
-    <div className={cn(AVATAR_COLUMN, 'mt-0.5')}>{avatar}</div>
+  return <div className={cn('group/room-message relative flex items-start gap-3 pb-1', grouped ? 'pt-1' : 'pt-4')} data-room-lane={lane} data-room-message="member">
+    <div aria-hidden={grouped || undefined} className={cn(AVATAR_COLUMN, 'mt-0.5', grouped && 'invisible')}>{avatar}</div>
     <div className="min-w-0 flex-1">
-      <div className="flex min-h-5 items-center gap-2" data-room-message-meta="">
-        {author && <span className="truncate text-[0.8125rem] font-semibold text-foreground" data-room-speaker-name="">{author}</span>}
+      {grouped && <span className="sr-only" data-room-speaker-name="">{author}{badge}</span>}
+      {grouped && actions && <div className="absolute right-0 top-0 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/room-message:opacity-100 focus-within:opacity-100" data-room-message-actions="">{actions}</div>}
+      {!grouped && <div className="flex min-h-5 items-center gap-2" data-room-message-meta="">
+        {author && <span className="truncate text-[0.8125rem] font-semibold text-foreground" data-room-speaker-name="" style={roomNameStyle(accent)}>{author}</span>}
         {showHandle && <span className="shrink-0 text-xs text-(--ui-text-tertiary)" data-room-speaker-handle="">@{handle}</span>}
         {badge}
         {timeNode}
         {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/room-message:opacity-100 focus-within:opacity-100" data-room-message-actions="">{actions}</div>}
-      </div>
-      <div className={cn(ROOM_TEXT_SCALE, 'wrap-anywhere mt-1 min-w-0 text-pretty text-[length:var(--conversation-text-font-size)] leading-(--dt-line-height) text-foreground [&_pre]:whitespace-pre-wrap')} data-selectable-text="true" dir="auto">
+      </div>}
+      <div className={cn(ROOM_TEXT_SCALE, 'wrap-anywhere w-fit max-w-full min-w-0 rounded-2xl border px-3.5 py-2.5 text-pretty text-[length:var(--conversation-text-font-size)] leading-(--dt-line-height) text-foreground [&_pre]:whitespace-pre-wrap', !accent && 'border-(--ui-stroke-tertiary) bg-(--ui-bg-secondary)', grouped ? '' : 'mt-1 rounded-tl-md')}
+        data-room-lane-bubble="" data-selectable-text="true" dir="auto" style={roomLaneStyle(accent)}>
         {children}
       </div>
     </div>

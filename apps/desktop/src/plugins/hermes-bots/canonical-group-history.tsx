@@ -66,6 +66,8 @@ interface CanonicalGroupHistoryProps {
   onReply?: (member: CanonicalRoomMember | undefined, text: string, thread: string | undefined, author: string) => void
   /** A member's face; the workspace passes the Bot Mode avatar. */
   avatarFor?: (name: string, size: number) => ReactNode
+  /** A member's lane color, matching their face; absent keeps neutral bubbles. */
+  accentFor?: (name: string) => string | undefined
   /** Continue/Stop for a paused discussion; absent `maxContinues` (older runtime) keeps the plain limit notice. */
   pause?: Pick<CanonicalGroupPausedRowProps, 'busy' | 'stopping' | 'onContinue' | 'onStop'> & { maxContinues?: number }
 }
@@ -205,7 +207,7 @@ function ImagePreview({ binding, eventId, attachment, disabled }: {
   return previewable ? <div ref={box}>{src && <img alt={attachment.name} className="max-h-64 max-w-full rounded object-contain" src={src} />}</div> : null
 }
 
-export function CanonicalGroupHistory({ avatarFor, binding, events, members = [], disabled = false, downloads = true, onReply, pause }: CanonicalGroupHistoryProps) {
+export function CanonicalGroupHistory({ accentFor, avatarFor, binding, events, members = [], disabled = false, downloads = true, onReply, pause }: CanonicalGroupHistoryProps) {
   const labels = useCanonicalGroupLabels()
   const b = botsText()
   const historical = events.flatMap(event => event.kind === 'room.members_changed' && Array.isArray(event.payload.previous_members)
@@ -238,6 +240,36 @@ export function CanonicalGroupHistory({ avatarFor, binding, events, members = []
     return byEvent
   }, [events, members])
 
+  // Lane continuations: a message continues the lane above only when the same
+  // speaker spoke in the same thread with nothing rendered between. Only an event
+  // that renders a row of its own breaks the lane (a notice, a membership or
+  // assignment row, a handoff) — the invisible lifecycle events every turn
+  // carries (`turn.settled`, `turn.tools`, …) must not, or nothing would ever
+  // group. Erring toward a fresh lane only ever adds a clear line, never merges
+  // two speakers.
+  const continuations = useMemo(() => {
+    const grouped = new Set<number>()
+    let lastKey: null | string = null
+
+    for (const event of events) {
+      if (MESSAGE_KINDS.has(event.kind)) {
+        const thread = typeof event.payload.thread_id === 'string' ? event.payload.thread_id : ''
+        const key = `${event.actor?.kind ?? ''}:${event.actor?.id ?? ''}:${thread}`
+
+        if (lastKey !== null && key === lastKey) {grouped.add(event.seq)}
+        lastKey = key
+      } else if (LANE_BREAK_KINDS.has(event.kind)
+        || (event.kind === 'room.activity' && event.payload.status === 'bounded')
+        || Boolean(pause && pauses?.has(event.seq))) {
+        lastKey = null
+      }
+
+      if (handoffsAfter.get(event.seq)?.length) {lastKey = null}
+    }
+
+    return grouped
+  }, [events, handoffsAfter, pause, pauses])
+
   const nameOf = (id: string) => { const member = roster.get(id);
 
  return member?.display_name || member?.handle || id }
@@ -258,23 +290,25 @@ export function CanonicalGroupHistory({ avatarFor, binding, events, members = []
         : event.kind === CONTINUED_EVENT_KIND ? <CanonicalGroupContinuedRow />
           : pause && pauses && isBoundedActivity(event)
             ? <CanonicalGroupPausedRow busy={pause.busy} event={event} onContinue={pause.onContinue} onStop={pause.onStop} paused={pauses.get(event.seq) ?? { count: 0, actionable: false }} stopping={pause.stopping} />
-            : <HistoryRow avatarFor={avatarFor} binding={binding} decorateText={mentionText} disabled={disabled || !downloads} event={event} notices={notices} onReply={onReply} roster={roster} tools={event.event_id ? toolRecords?.get(event.event_id) : undefined} />}
+            : <HistoryRow accentFor={accentFor} avatarFor={avatarFor} binding={binding} decorateText={mentionText} disabled={disabled || !downloads} event={event} grouped={continuations.has(event.seq)} notices={notices} onReply={onReply} roster={roster} tools={event.event_id ? toolRecords?.get(event.event_id) : undefined} />}
     {handoffsAfter.get(event.seq)?.map(handoff =>
       <RoomActivityRow key={`handoff:${event.seq}:${handoff.to}`}>{fill(labels.handoff, { from: nameOf(handoff.from), to: nameOf(handoff.to) })}</RoomActivityRow>)}
   </Fragment>)}</>
 }
 
-interface HistoryRowProps extends Pick<CanonicalGroupHistoryProps, 'avatarFor' | 'binding' | 'onReply'> {
+interface HistoryRowProps extends Pick<CanonicalGroupHistoryProps, 'accentFor' | 'avatarFor' | 'binding' | 'onReply'> {
   decorateText?: (children: ReactNode) => ReactNode
   disabled: boolean
   event: CanonicalGroupEvent
+  /** This message continues the lane above (same speaker and thread, nothing between). */
+  grouped?: boolean
   notices: Map<string, string>
   roster: Map<string, CanonicalRoomMember>
   /** The reply's finished tool calls (``turn.tools``). */
   tools?: RecordedTools
 }
 
-function HistoryRow({ avatarFor, binding, decorateText, disabled, event, notices, onReply, roster, tools }: HistoryRowProps) {
+function HistoryRow({ accentFor, avatarFor, binding, decorateText, disabled, event, grouped, notices, onReply, roster, tools }: HistoryRowProps) {
   const labels = useCanonicalGroupLabels()
 
   if (event.kind === 'room.members_changed') {
@@ -311,26 +345,36 @@ function HistoryRow({ avatarFor, binding, decorateText, disabled, event, notices
     </RoomNoticeRow>
   }
 
-  return <MessageRow author={author} avatarFor={avatarFor} binding={binding} decorateText={decorateText} disabled={disabled} event={event} member={member} memberId={memberId} onReply={onReply} tools={tools} />
+  return <MessageRow accentFor={accentFor} author={author} avatarFor={avatarFor} binding={binding} decorateText={decorateText} disabled={disabled} event={event} grouped={grouped} member={member} memberId={memberId} onReply={onReply} tools={tools} />
 }
 
 const MESSAGE_KINDS = new Set(['message', 'message.user', 'message.member'])
 
-function MessageRow({ author, avatarFor, binding, decorateText, disabled, event, member, memberId, onReply, tools }: Omit<HistoryRowProps, 'notices' | 'roster'> & {
+/** Non-message kinds that render a transcript row of their own (notices render via
+ *  `HistoryRow`, the rest as activity rows in the map), so they break a lane. */
+const LANE_BREAK_KINDS = new Set([
+  'turn.failed', 'turn.cancelled', 'turn.deferred', 'member.unavailable',
+  'room.stop_requested', 'room.disbanded', 'authority.lost', 'room.members_changed',
+  ASSIGNMENT_EVENT_KIND, ROUTED_EVENT_KIND, CONTINUED_EVENT_KIND
+])
+
+function MessageRow({ accentFor, author, avatarFor, binding, decorateText, disabled, event, grouped, member, memberId, onReply, tools }: Omit<HistoryRowProps, 'notices' | 'roster'> & {
   author?: string; member?: CanonicalRoomMember; memberId?: string
 }) {
   const labels = useCanonicalGroupLabels()
   const isUser = event.actor?.kind !== 'member'
   const text = event.payload.text || event.payload.content || ''
   const canReply = !!onReply && !!text && (!!member || typeof event.payload.thread_id === 'string')
-  const face = isUser ? undefined : avatarFor?.(member?.profile || member?.handle || memberId || author || 'bot', ROOM_AVATAR_SIZE)
+  const faceName = member?.profile || member?.handle || memberId || author || 'bot'
+  const face = isUser ? undefined : avatarFor?.(faceName, ROOM_AVATAR_SIZE)
+  const accent = isUser ? undefined : accentFor?.(faceName)
 
   const badge = isScheduledPost(event)
     ? <span className="shrink-0 rounded bg-(--ui-surface-2) px-1 text-[length:calc(0.625rem*var(--conversation-meta-scale,1))] text-(--ui-text-secondary)">{labels.scheduledPost}</span>
     : undefined
 
-  return <RoomMessage actions={canReply ? <ReplyAction author={author ?? ''} event={event} member={isUser ? undefined : member} onReply={onReply!} text={text} /> : undefined}
-    author={author} avatar={face} badge={badge} handle={isUser ? undefined : member?.handle} isUser={isUser} timestampMs={eventTimeMs(event.created_at)}>
+  return <RoomMessage accent={accent} actions={canReply ? <ReplyAction author={author ?? ''} event={event} member={isUser ? undefined : member} onReply={onReply!} text={text} /> : undefined}
+    author={author} avatar={face} badge={badge} grouped={grouped} handle={isUser ? undefined : member?.handle} isUser={isUser} timestampMs={eventTimeMs(event.created_at)}>
     {!isUser && !!tools?.records.length && ToolRecordRows && <ToolRecordRows id={`${binding.roomId}:${event.event_id}`} omitted={tools.omitted} records={tools.records} />}
     <EventBody decorateText={decorateText} event={event} labels={labels} />
     <EventFiles binding={binding} disabled={disabled} event={event} />
