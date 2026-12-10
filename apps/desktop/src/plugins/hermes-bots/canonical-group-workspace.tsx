@@ -20,6 +20,8 @@ import type { PreparedCanonicalGroupSend } from './canonical-group-send'
 import { actCanonicalGroup, canonicalGroupProfileRoute, canonicalGroupRequest, disbandCanonicalGroup } from './canonical-groups'
 import type { CanonicalGroupBinding, CanonicalPendingAction, CanonicalRoom, CanonicalRoomContext, CanonicalRoomMember } from './canonical-groups'
 import { focusComposerEnd, GroupMentionInput } from './group-chat-parts'
+import { openGroupChat } from './group-chat-view'
+import { useGroupUserTagAlerts } from './group-mentions'
 import { RoomBotAvatar, useRoomAccentFor } from './group-room-avatar'
 import type { MemberStatus } from './group-room-status'
 import { fill, ROOM_COMPOSER_INPUT_CLASS, RoomComposer, RoomReplyChip } from './group-room-ui'
@@ -755,6 +757,15 @@ function CanonicalRoomView({ binding: initialBinding, visible, onBack, onReplace
   const avatarFor = (name: string, size: number) => <RoomBotAvatar name={name} size={size} />
   const accentFor = useRoomAccentFor()
 
+  // A member tagging @user pings the human: badge + toast while off screen.
+  const mentioned = useGroupUserTagAlerts({
+    accentFor, binding, events, members,
+    onOpen: () => openGroupChat(canonicalGroupKey(binding, binding.roomId), 'key'),
+    refreshEvents: () => { void refresh() },
+    roomName: binding.roomName,
+    visible
+  })
+
   // The Bots list row reads this room's live state while it is open, and forgets it once it closes.
   useEffect(() => holdCanonicalRoomLive(binding), [binding])
 
@@ -762,7 +773,7 @@ function CanonicalRoomView({ binding: initialBinding, visible, onBack, onReplace
     publishCanonicalRoomLive(binding, {
       working,
       failed: [...statuses.values()].some(status => status.kind === 'failed' || status.kind === 'unavailable'),
-      needsYou: !!driver?.pending_actions?.length
+      needsYou: mentioned || !!driver?.pending_actions?.length
     })
   })
 

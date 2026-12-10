@@ -15,6 +15,7 @@ import { $botMeta, $lastRoster, botRosterKey } from './data'
 import { durableGroupChatRoom } from './group-chat-record'
 import type { GroupEngine } from './group-engine'
 import { gatewayGroupEngine, gatewayGroupIdentityConflicts, stickyGroupEngine } from './group-engine'
+import { notifyUserTagged, textTagsUser } from './group-mentions'
 import { groupMemberReferencesConnection, markOrphanedGroupMemberDescriptor } from './hygiene'
 import { displayName } from './labels'
 import { botRosterMeta } from './routing'
@@ -1731,12 +1732,17 @@ export function appendGroupChatEntry(
     return room
   })
 
-  // Needs-you: a member addressing @user badges the group header.
-  if (from.kind === 'member' && /@user\b/i.test(entry.text)) {
+  // Needs-you: a member addressing @user badges the group, and the first
+  // tag until seen also toasts — unless this room is already on screen here.
+  if (from.kind === 'member' && textTagsUser(entry.text) && !$groupNeedsYou.get()[group]) {
     $groupNeedsYou.set({
       ...$groupNeedsYou.get(),
       [group]: true
     })
+
+    if ($groupChatWorkspace.get() !== group) {
+      notifyUserTagged({ author: entry.from.name, group })
+    }
   }
 
   return entry

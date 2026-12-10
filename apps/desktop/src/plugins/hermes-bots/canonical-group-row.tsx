@@ -17,7 +17,8 @@ import { useState } from 'react'
 
 import { $canonicalRoomLive, canonicalRoomLiveKey } from './canonical-group-details'
 import { useCanonicalGroupLabels } from './canonical-group-labels'
-import { disbandGatewayGroupRoom, type GatewayGroupRoom } from './canonical-group-registry'
+import { canonicalGroupKey, disbandGatewayGroupRoom, type GatewayGroupRoom } from './canonical-group-registry'
+import { $groupNeedsYou } from './group-chat'
 import { RoomBotAvatar } from './group-room-avatar'
 import { AvatarStack } from './group-room-ui'
 import { useBots } from './i18n'
@@ -38,7 +39,9 @@ export function CanonicalGroupRow({ active, onOpen, room }: CanonicalGroupRowPro
   const { group } = useBots()
   const [confirming, setConfirming] = useState(false)
   const live = useValue($canonicalRoomLive)[canonicalRoomLiveKey(room.binding, room.binding.roomId)]
-  const state = live?.needsYou ? 'needsYou' : live?.failed ? 'failed' : live?.working ? 'working' : null
+  // A bot's @user tag badges the row even after this view's live state is forgotten.
+  const tagged = useValue($groupNeedsYou)[canonicalGroupKey(room.binding, room.binding.roomId)]
+  const state = live?.needsYou || tagged ? 'needsYou' : live?.failed ? 'failed' : live?.working ? 'working' : null
   const memberCount = group.memberCount(room.members.length)
 
   const open = () => {

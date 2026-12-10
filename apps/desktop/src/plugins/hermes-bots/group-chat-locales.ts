@@ -49,6 +49,9 @@ export interface GroupChatMessages extends GroupChatChromeMessages, GroupChatErr
   unpinGroup: string
   groupPinned: (group: string) => string
   groupUnpinned: (group: string) => string
+  /** Toast copy when a bot tags the user (@user) in this group. */
+  taggedYou: (author: string, group: string) => string
+  openGroup: string
 }
 
 export function russianNoun(count: number, one: string, few: string, many: string): string {
@@ -106,7 +109,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: 'Pin to top',
     unpinGroup: 'Unpin',
     groupPinned: group => `${group} pinned to top`,
-    groupUnpinned: group => `${group} unpinned`
+    groupUnpinned: group => `${group} unpinned`,
+    taggedYou: (author, group) => `${author} tagged you in “${group}”`,
+    openGroup: 'Open group'
   },
   ja: {
     ...GROUP_CHAT_CHROME['ja'],
@@ -151,7 +156,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: '先頭にピン留め',
     unpinGroup: 'ピン留めを解除',
     groupPinned: group => `${group}を先頭にピン留めしました`,
-    groupUnpinned: group => `${group}のピン留めを解除しました`
+    groupUnpinned: group => `${group}のピン留めを解除しました`,
+    taggedYou: (author, group) => `${author} が「${group}」であなたをタグ付けしました`,
+    openGroup: 'グループを開く'
   },
   zh: {
     ...GROUP_CHAT_CHROME['zh'],
@@ -197,7 +204,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: '置顶',
     unpinGroup: '取消置顶',
     groupPinned: group => `已将 ${group} 置顶`,
-    groupUnpinned: group => `已取消置顶 ${group}`
+    groupUnpinned: group => `已取消置顶 ${group}`,
+    taggedYou: (author, group) => `${author} 在“${group}”中标记了你`,
+    openGroup: '打开群组'
   },
   'zh-hant': {
     ...GROUP_CHAT_CHROME['zh-hant'],
@@ -243,7 +252,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: '釘選到頂端',
     unpinGroup: '取消釘選',
     groupPinned: group => `已將 ${group} 釘選到頂端`,
-    groupUnpinned: group => `已取消釘選 ${group}`
+    groupUnpinned: group => `已取消釘選 ${group}`,
+    taggedYou: (author, group) => `${author} 在「${group}」標記了你`,
+    openGroup: '開啟群組'
   },
   ar: {
     ...GROUP_CHAT_CHROME['ar'],
@@ -288,7 +299,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: 'تثبيت في الأعلى',
     unpinGroup: 'إلغاء التثبيت',
     groupPinned: group => `تم تثبيت ${group} في الأعلى`,
-    groupUnpinned: group => `تم إلغاء تثبيت ${group}`
+    groupUnpinned: group => `تم إلغاء تثبيت ${group}`,
+    taggedYou: (author, group) => `قام ${author} بوسمك في «${group}»`,
+    openGroup: 'فتح المجموعة'
   },
   ru: {
     ...GROUP_CHAT_CHROME['ru'],
@@ -333,7 +346,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: 'Закрепить наверху',
     unpinGroup: 'Открепить',
     groupPinned: group => `Группа «${group}» закреплена наверху`,
-    groupUnpinned: group => `Группа «${group}» откреплена`
+    groupUnpinned: group => `Группа «${group}» откреплена`,
+    taggedYou: (author, group) => `${author} отметил вас в «${group}»`,
+    openGroup: 'Открыть группу'
   },
   fr: {
     ...GROUP_CHAT_CHROME['fr'],
@@ -378,7 +393,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: 'Épingler en haut',
     unpinGroup: 'Désépingler',
     groupPinned: group => `Groupe « ${group} » épinglé en haut`,
-    groupUnpinned: group => `Groupe « ${group} » désépinglé`
+    groupUnpinned: group => `Groupe « ${group} » désépinglé`,
+    taggedYou: (author, group) => `${author} vous a tagué dans « ${group} »`,
+    openGroup: 'Ouvrir le groupe'
   },
   de: {
     ...GROUP_CHAT_CHROME['de'],
@@ -423,7 +440,9 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: 'Oben anheften',
     unpinGroup: 'Lösen',
     groupPinned: group => `„${group}“ oben angeheftet`,
-    groupUnpinned: group => `„${group}“ gelöst`
+    groupUnpinned: group => `„${group}“ gelöst`,
+    taggedYou: (author, group) => `${author} hat dich in „${group}“ markiert`,
+    openGroup: 'Gruppe öffnen'
   },
   es: {
     ...GROUP_CHAT_CHROME['es'],
@@ -468,6 +487,8 @@ export const GROUP_CHAT_LOCALES = {
     pinGroup: 'Fijar arriba',
     unpinGroup: 'Dejar de fijar',
     groupPinned: group => `Grupo «${group}» fijado arriba`,
-    groupUnpinned: group => `Grupo «${group}» ya no está fijado`
+    groupUnpinned: group => `Grupo «${group}» ya no está fijado`,
+    taggedYou: (author, group) => `${author} te etiquetó en «${group}»`,
+    openGroup: 'Abrir grupo'
   }
 } satisfies Record<keyof typeof CANONICAL_GROUP_LOCALES, GroupChatMessages>
