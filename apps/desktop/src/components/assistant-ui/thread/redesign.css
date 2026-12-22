@@ -704,8 +704,8 @@
   > [data-tool-steps]
   > [data-tool-row]:not([data-tool-open])
   [data-slot='tool-title'] {
-  flex-shrink: 0;
-  max-width: 70%;
+  flex: 0 1 auto;
+  max-width: none;
   color: var(--portal-text-primary);
   font-size: var(--portal-type-meta-size);
   font-weight: var(--portal-weight-medium);
