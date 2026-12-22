@@ -135,7 +135,7 @@ jobs:
     runs-on: >-
       ${{ inputs.platform == 'darwin' && 'macos-15'
           || inputs.platform == 'win32' && (inputs.arch == 'arm64' && 'windows-latest-32-arm-core' || 'windows-2025')
-          || (inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest') }}
+          || (inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04') }}
     # windows-11-arm runners are much slower (the dependency install alone runs 12+ minutes and
     # the MSIX leg exceeds 30 total); x64 legs complete in ~14.
     timeout-minutes: ${{ inputs.platform == 'win32' && 45 || 30 }}

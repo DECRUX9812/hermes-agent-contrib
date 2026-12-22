@@ -51,7 +51,7 @@ env:
 jobs:
   validate:
     name: Verify Linux candidate claim
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 10
     permissions:
@@ -125,7 +125,7 @@ jobs:
       matrix:
         target:
           - label: linux-x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             image: ubuntu:22.04
             python: python3.11
             alsa: libasound2

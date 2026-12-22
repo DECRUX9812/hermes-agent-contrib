@@ -38,7 +38,7 @@ env:
 jobs:
   validate:
     name: Verify publication claim custody
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 10
     permissions:
@@ -71,7 +71,7 @@ jobs:
   stable-publish:
     name: Verify published candidate files
     needs: validate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 90
     env:
@@ -157,7 +157,7 @@ jobs:
     name: Stable bundle publish phase completed
     if: always()
     needs: [validate, stable-publish, stable-store]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:

@@ -239,7 +239,7 @@ jobs:
     # One dispatch: in disposable mode the allocation steps run first (the
     # channel pin comes from them), then admission validates the build source.
     # A failed allocation fails this job and skips everything downstream.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Public root is an environment variable, not a repository variable. No
     # secret is injected into admission; downstream jobs consume its outputs.
     environment: release-signing
@@ -1051,7 +1051,7 @@ jobs:
     # The trust-branch legs are read through needs.*.result below, so they must
     # stay in the list — the result job gates on their outcomes, not its own.
     needs: [validate, build-win32-x64-release, build-win32-x64-commit, stage-commit-win32-x64]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     env:
@@ -1074,7 +1074,7 @@ jobs:
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
       && needs.validate.result == 'success'
     needs: [validate, build-win32-arm64-release, build-win32-arm64-commit, stage-commit-win32-arm64]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     env:
@@ -1619,7 +1619,7 @@ jobs:
     if: >-
       !cancelled() && needs.build-darwin-arm64-release.result == 'success'
       && needs.build-darwin-arm64-release.outputs.stage-artifact-id != ''
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     cache-mode: read
     permissions: { contents: read }
@@ -1688,7 +1688,7 @@ jobs:
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
       && needs.validate.result == 'success'
     needs: [validate, build-darwin-arm64-release, stage-darwin-arm64-release, build-darwin-arm64-commit, stage-commit-darwin-arm64]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     env:
@@ -1720,7 +1720,7 @@ jobs:
       && needs.validate.result == 'success' && needs.validate.outputs.sha != ''
       && needs.validate.outputs.darwin-arm64 == 'true'
       && needs.build-darwin-arm64.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     cache-mode: read
     timeout-minutes: 15
@@ -2089,7 +2089,7 @@ jobs:
       && needs.assemble-win32-bundle.result == 'success'
       && needs.smoke-darwin-arm64.result == 'success'
       && needs.smoke-win32-arm64.result == 'success' && needs.smoke-win32-x64.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     cache-mode: read
     timeout-minutes: 45
@@ -2395,7 +2395,7 @@ jobs:
       && needs.validate.outputs.termux == 'true'
       && inputs.release-phase == 'candidate' && startsWith(inputs.tag, 'commit.')
       && needs.termux-deb-commit.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     cache-mode: read
     permissions: { contents: read }
@@ -2415,7 +2415,7 @@ jobs:
       && (inputs.upload_release == true || inputs.release-phase == 'candidate' || inputs.build_commit != '')
       && needs.validate.result == 'success'
     needs: [validate, termux-deb-release, termux-deb-commit, stage-commit-termux]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     env:
@@ -2442,7 +2442,7 @@ jobs:
       always() && inputs.build_commit != '' && inputs.channel == '' && inputs.disposable_channel == ''
       && needs.validate.result == 'success' && needs.validate.outputs.sha != ''
       && needs.validate.outputs.all-jobs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     permissions:
       contents: write
@@ -2500,7 +2500,7 @@ jobs:
         smoke-win32-x64,
         termux-deb
       ]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
