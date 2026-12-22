@@ -181,6 +181,39 @@ async def test_non_credential_field_removal_does_not_strand_session(home):
 
 
 @pytest.mark.asyncio
+async def test_metadata_header_change_does_not_strand_session(home):
+    """Editing a metadata header value does not trigger launch_credentials_unavailable."""
+    (home / 'config.yaml').write_text(json.dumps({
+        'model': {'provider': 'custom', 'default': 'default-model', 'base_url': 'http://127.0.0.1:8001/v1',
+                  'api_key': 'key-a', 'extra_headers': {'X-Title': 'Hermes-Agent'}}
+    }), encoding='utf-8')
+
+    store, runner, authority, owner = _setup_owner(home)
+    try:
+        res = await owner.dispatch({
+            'id': 'create', 'method': 'session.create',
+            'params': {'request_id': 'c1', 'source': 'gui', 'cwd': str(home), 'toolsets': []}
+        })
+        sid = res['result']['session_id']
+
+        if hasattr(authority, '_local_config_secrets'):
+            authority._local_config_secrets.clear()
+
+        (home / 'config.yaml').write_text(json.dumps({
+            'model': {'provider': 'custom', 'default': 'default-model', 'base_url': 'http://127.0.0.1:8001/v1',
+                      'api_key': 'key-a', 'extra_headers': {'X-Title': 'Hermes-Agent-2'}}
+        }), encoding='utf-8')
+
+        live = authority.sessions[sid]
+        model, runtime = runner._resolve_session_agent_runtime(source=live.source)
+        assert model == 'default-model'
+        assert runtime.get('api_key') == 'key-a'
+    finally:
+        await owner.close()
+        store.close_all_db_handles()
+
+
+@pytest.mark.asyncio
 async def test_credential_respelling_between_api_key_and_key_env(home, monkeypatch):
     """Rewriting inline api_key to sibling key_env with the same secret value preserves session recovery."""
     (home / 'config.yaml').write_text(json.dumps({
@@ -407,10 +440,10 @@ async def test_model_mutation_succeeds_when_named_provider_removed_but_model_sti
 
 @pytest.mark.asyncio
 async def test_opaque_header_rotation_still_refuses(home):
-    """Rotating a credential-bearing header with a non-pattern name still refuses instead of dropping it."""
+    """Rotating a credential-bearing header with an opaque value still refuses instead of dropping it."""
     (home / 'config.yaml').write_text(json.dumps({
         'model': {'provider': 'custom', 'default': 'default-model', 'base_url': 'http://127.0.0.1:8001/v1',
-                  'api_key': 'key-a', 'extra_headers': {'X-Gateway-Ticket': 'tkt-1'}}
+                  'api_key': 'key-a', 'extra_headers': {'X-Gateway-Token': 'tkt-1'}}
     }), encoding='utf-8')
 
     store, runner, authority, owner = _setup_owner(home)
@@ -425,7 +458,7 @@ async def test_opaque_header_rotation_still_refuses(home):
 
         (home / 'config.yaml').write_text(json.dumps({
             'model': {'provider': 'custom', 'default': 'default-model', 'base_url': 'http://127.0.0.1:8001/v1',
-                      'api_key': 'key-a', 'extra_headers': {'X-Gateway-Ticket': 'tkt-2'}}
+                      'api_key': 'key-a', 'extra_headers': {'X-Gateway-Token': 'tkt-2'}}
         }), encoding='utf-8')
 
         live = authority.sessions[sid]

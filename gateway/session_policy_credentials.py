@@ -30,7 +30,7 @@ def _defined(root, path):
 
 _SECRET_CONTAINERS = frozenset({'env', 'headers', 'extra_headers', 'docker_env', 'docker_extra_args',
                                 'terminal_docker_env', 'terminal_docker_extra_args'})
-_CREDENTIAL_VALUE = re.compile(r'(?i)(?:bearer|basic)\s+\S+|^(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_]|^(?=.*[0-9_-])[A-Za-z0-9_.=+/-]{4,}$')
+_CREDENTIAL_VALUE = re.compile(r'(?i)(?:bearer|basic)\s+\S+|^(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_]')
 _CREDENTIAL_KEY = re.compile(r'(?i)(?:auth|token|secret|key|passw|cookie|cred|session)')
 
 
