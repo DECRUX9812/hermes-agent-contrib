@@ -61,6 +61,16 @@ describe('deriveTimelineEntries', () => {
       ]).map(e => e.id)
     ).toEqual(['u3', 'u4'])
   })
+
+  it('drops legacy cron delivery mirrors, not human prompts', () => {
+    expect(
+      deriveTimelineEntries([
+        { id: 'u1', role: 'user', text: 'Check the homelab' },
+        { id: 'u2', role: 'user', text: '[Cron delivery: Homelab health report]\nAll services are healthy.' },
+        { id: 'u3', role: 'user', text: 'Now rotate the backups' }
+      ]).map(e => e.id)
+    ).toEqual(['u1', 'u3'])
+  })
 })
 
 describe('sameTimelineEntries', () => {

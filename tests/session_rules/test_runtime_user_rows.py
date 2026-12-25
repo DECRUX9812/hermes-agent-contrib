@@ -278,6 +278,7 @@ def test_real_consecutive_user_merge_preserves_followup_without_notice():
     [
         "[System: The active model for this chat has changed to anthropic/claude-opus-5-5]",
         "Cronjob Response: nightly backup succeeded",
+        "[Cron delivery: Homelab health report]\nAll services are healthy.",
         "[System note: the language server reported problems in files you edited this turn, after those tool results had returned. Fix them if they are real, then give your final answer.]\n\nfoo.py:1 error",
     ],
 )
@@ -501,6 +502,21 @@ def test_declared_user_presentation_preserves_runtime_lookalike_text():
     assert _is_synthetic_compression_user_turn(unlabelled) is True
     assert _build_verbatim_user_section([unlabelled]) == ""
     assert user_originated_turn_view(unlabelled) is None
+
+
+def test_cron_delivery_mirror_is_not_a_human_prompt_unless_declared():
+    row = {
+        "role": "user",
+        "content": "[Cron delivery: Homelab health report]\nAll services are healthy.",
+    }
+    assert is_runtime_user_text(row["content"]) is True
+    assert _is_synthetic_compression_user_turn(row) is True
+    assert is_user_role_scaffolding(row) is True
+    assert user_originated_turn_view(row) is None
+    literal = {**row, "display_metadata": declare_user_presentation(None, None)}
+    assert _is_synthetic_compression_user_turn(literal) is False
+    view = user_originated_turn_view(literal)
+    assert view is not None and "Homelab health report" in view["content"]
 
 @pytest.mark.parametrize("notice_first", [True, False])
 @pytest.mark.parametrize("replacement", ["edited", "updated request ☃", "Cronjob Response: literal"])

@@ -24,7 +24,15 @@ from persistence.sqlite.conversation._store.messages_sql import logger
 RARE_ROWS_TABLE = "message_rare_rows"
 TODO_ROWS_SQL = "tool_name IN ('todo_list', 'todo')"
 TODO, ABSORBED, USER = "todo", "absorbed", "user"
-_KIND_SQL = {TODO: "{0}" + TODO_ROWS_SQL, ABSORBED: "{0}absorbed_message_uids IS NOT NULL", USER: "{0}role = 'user'"}
+# Cron delivery mirrors are stored as user rows for replay, but they are not human
+# prompts: keep them out of the prompt-timeline lookup (the burn was a homelab thread
+# with tens of thousands of repeated deliveries making USER anything but rare).
+_LEGACY_CRON_DELIVERY_SQL = "COALESCE({0}content, '') LIKE '[Cron delivery:%'"
+_KIND_SQL = {
+    TODO: "{0}" + TODO_ROWS_SQL,
+    ABSORBED: "{0}absorbed_message_uids IS NOT NULL",
+    USER: "{0}role = 'user' AND NOT " + _LEGACY_CRON_DELIVERY_SQL.format("{0}"),
+}
 _MAX_ID = 2**63 - 1
 _BACKFILL_CHUNK = 2000
 _BACKFILL_STEP_S = 5.0
@@ -90,6 +98,11 @@ def backfill_rare_rows(holder: Any, *, budget_s: float = _BACKFILL_STEP_S) -> No
         return
     try:
         covered = holder._read_retrying_ioerr(covered_from)
+        if covered != _MAX_ID and not getattr(holder, "_rare_cron_rows_purged", False):
+            # A store written before cron mirrors stopped counting as rare USER rows still
+            # lists them here; drop those stale entries once per handle (idempotent).
+            holder._execute_write(_purge_retired_user_rows)
+            holder._rare_cron_rows_purged = True
         if not covered:
             return
         if covered == _MAX_ID:
@@ -111,3 +124,12 @@ def _record(conn, found: list[tuple], covered: int) -> None:
                      [(sid, kind, row_id) for sid, row_id, *flags in found for kind, flag in zip(_KIND_SQL, flags) if flag])
     # Another gateway on this store may have walked further.
     conn.execute(f"UPDATE {RARE_ROWS_TABLE} SET id = ? WHERE session_id = '' AND id > ?", (covered, covered))
+
+
+def _purge_retired_user_rows(conn) -> None:
+    """Drop USER entries whose row is a legacy cron delivery mirror, no longer a TIMELINE prompt."""
+    conn.execute(
+        f"DELETE FROM {RARE_ROWS_TABLE} WHERE kind = 'user' AND EXISTS ("
+        f"SELECT 1 FROM messages m WHERE m.id = {RARE_ROWS_TABLE}.id "
+        f"AND COALESCE(m.content, '') LIKE '[Cron delivery:%')"
+    )

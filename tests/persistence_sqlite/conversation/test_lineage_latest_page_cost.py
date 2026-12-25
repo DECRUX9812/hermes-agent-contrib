@@ -145,6 +145,81 @@ def test_opening_a_chat_does_not_cost_more_as_its_tip_grows(tmp_path, read):
     assert steps[1] < 1.5 * steps[0]
 
 
+def _long_cron_tip(tmp_path, rows: int) -> StoreHolder:
+    """A rotated tip whose user rows are repeated legacy cron delivery mirrors, plus two real prompts."""
+    db = StoreHolder(tmp_path / f"cron-tip{rows}.db")
+    create_session(db, "parent", source="desktop")
+    append_messages_batch(db, "parent", [{"role": "user", "content": "first", "timestamp": 1.0}])
+    publish_compression_child(db, parent_session_id="parent", child_session_id="tip", source="desktop",
+                              messages=[{"role": "assistant", "content": "child", "timestamp": 2.0}],
+                              require_compression_lease=False)
+    create_session(db, "solo", source="desktop")
+    for sid in ("solo", "tip"):
+        batch = []
+        for i in range(rows):
+            if i % 2 == 0:
+                content = ("Investigate the homelab" if i == 0 else
+                           "Check the backup jobs" if i == 2 else
+                           f"[Cron delivery: Homelab health report]\nReport {i}\n\n- proxmox: ok\n- pihole: ok\n- plex: ok")
+                batch.append({"role": "user", "content": content, "timestamp": 10.0 + i})
+            else:
+                batch.append({"role": "assistant", "content": f"Checked report {i}. All healthy.", "timestamp": 10.0 + i})
+        append_messages_batch(db, sid, batch)
+    carried = db._read_all("SELECT id, role, content, timestamp, message_uid FROM messages WHERE session_id = 'tip' "
+                           "ORDER BY id DESC LIMIT 2", ())
+    db._execute_write(lambda conn: conn.execute(
+        "UPDATE messages SET active = 0, compacted = 1 WHERE session_id = 'tip'"))
+    append_messages_batch(db, "tip", [{k: row[k] for k in ("role", "content", "timestamp", "message_uid")}
+                                      for row in reversed(carried)])
+    append_messages_batch(db, "tip", [{"role": "assistant", "content": f"new {i}", "timestamp": 1e6 + i}
+                                      for i in range(4)])
+    return db
+
+
+def test_prompt_timeline_ignores_repeated_cron_deliveries(tmp_path):
+    db = _long_cron_tip(tmp_path, 400)
+    try:
+        timeline = get_session_timeline(db, "solo")
+        assert [entry["preview"] for entry in timeline["entries"]] == [
+            "Investigate the homelab", "Check the backup jobs"]
+        assert timeline["pagination"]["total"] == 2
+        tip_timeline = get_session_timeline(db, "tip")
+        assert not any(entry["preview"].startswith("[Cron delivery") for entry in tip_timeline["entries"])
+    finally:
+        db.close()
+
+
+def test_prompt_timeline_cost_does_not_grow_with_repeated_cron_deliveries(tmp_path):
+    steps = []
+    for rows in (400, 3200):
+        db = _long_cron_tip(tmp_path, rows)
+        try:
+            steps.append(_vm_steps(db, lambda db=db: get_session_timeline(db, "tip"))
+                         + _vm_steps(db, lambda db=db: get_session_timeline(db, "solo")))
+        finally:
+            db.close()
+    assert steps[1] < 1.5 * steps[0]
+
+
+def test_housekeeping_purges_legacy_cron_rare_entries(tmp_path, monkeypatch):
+    db = _long_cron_tip(tmp_path, 400)
+    try:
+        # Simulate an upgraded store whose pre-fix trigger listed cron mirrors as rare USER rows.
+        db._execute_write(lambda conn: conn.execute(
+            "INSERT OR IGNORE INTO message_rare_rows(session_id, kind, id) "
+            "SELECT session_id, 'user', id FROM messages WHERE role = 'user' AND content LIKE '[Cron delivery:%'"))
+        before = db._read_one("SELECT COUNT(*) FROM message_rare_rows WHERE kind = 'user'")[0]
+        assert before > 0
+        assert get_session_timeline(db, "solo")["pagination"]["total"] == 2
+        monkeypatch.setattr(rare_rows, "_BACKFILL_CHUNK", 50)
+        rare_rows.backfill_rare_rows(db, budget_s=0)
+        listed = db._read_all("SELECT m.content FROM message_rare_rows r JOIN messages m ON m.id = r.id "
+                              "WHERE r.kind = 'user' AND r.session_id != ''")
+        assert listed and not any(str(row["content"]).startswith("[Cron delivery:") for row in listed)
+    finally:
+        db.close()
+
+
 def test_a_resume_counts_archived_rows_from_the_index(tmp_path):
     """The count is one index entry per archived row; the message bodies (stored before ``compacted``) stay unread."""
     db = _long_tip(tmp_path, 400)

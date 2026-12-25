@@ -1,5 +1,7 @@
 // Pure timeline helpers — no React/DOM; tested in thread-timeline-data.test.ts.
 
+import { legacyCronReport } from '@/lib/chat-messages/scheduled-report'
+
 export interface TimelineSourceMessage {
   id: string
   rowId?: number
@@ -55,6 +57,12 @@ export function deriveTimelineEntries(messages: readonly TimelineSourceMessage[]
     const text = message.text.trim()
 
     if (!text || message.legacyProcessNotice) {
+      continue
+    }
+
+    // Legacy cron deliveries are mirrored as user rows for replay context, but they
+    // render as scheduled-report cards, not human prompts on the timeline rail.
+    if (legacyCronReport(text, true)) {
       continue
     }
 

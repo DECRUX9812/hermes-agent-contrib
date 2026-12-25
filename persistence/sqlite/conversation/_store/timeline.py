@@ -84,6 +84,11 @@ def _snapshot(db):
                 conn.execute("ROLLBACK")
 
 
+def _legacy_cron_delivery_filter(alias: str = "") -> str:
+    """Legacy cron transcript mirrors are user rows for replay, never timeline prompts."""
+    return f" AND NOT (COALESCE({alias}content, '') LIKE '[Cron delivery:%')"
+
+
 def _display_rows_sql(conn, session_id, *, users_only=False):
     """Return only representative ids and their stable first-row order, never bodies.
 
@@ -91,7 +96,7 @@ def _display_rows_sql(conn, session_id, *, users_only=False):
     SQLite; only user content crosses the Python boundary for carrier normalization.
     Current stores use the durable display index, including protected-tail copies.
     """
-    filters = (" AND role = 'user'" if users_only else "") + DISPLAY_VISIBLE_SQL
+    filters = ((" AND role = 'user'" + _legacy_cron_delivery_filter()) if users_only else "") + DISPLAY_VISIBLE_SQL
     indexed = conn.execute(
         "SELECT 1 FROM messages WHERE session_id = ? AND (active = 1 OR compacted = 1) "
         f"{filters} AND (display_order IS NULL OR display_identity IS NULL) LIMIT 1",
@@ -155,8 +160,11 @@ def _lineage_user_rows(lineage, conn):
     """The lineage's user rows, with the removed rows that can hide one: a removed user row, or one that absorbed it."""
     ids, params = rare_ids_sql(conn, lineage, USER, ABSORBED)
     of_lineage = f"FROM messages WHERE id IN ({ids}) AND +session_id IN ({_placeholders(lineage)})"
-    users = conn.execute(f"SELECT {_DEDUPE_COLUMNS} {of_lineage}{_DISPLAY_ACTIVE_CLAUSE} AND role = 'user'",
-                         (*params, *lineage)).fetchall()
+    users = conn.execute(
+        f"SELECT {_DEDUPE_COLUMNS} {of_lineage}{_DISPLAY_ACTIVE_CLAUSE} AND role = 'user'"
+        f"{_legacy_cron_delivery_filter()}",
+        (*params, *lineage),
+    ).fetchall()
     removed = conn.execute(f"SELECT {_REMOVED_IDENTITY_COLUMNS} {of_lineage} AND active = 0 AND compacted = 0",
                            (*params, *lineage)).fetchall()
     return sorted([*users, *removed], key=lambda row: row["id"])

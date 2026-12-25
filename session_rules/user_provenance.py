@@ -18,6 +18,9 @@ MERGED_TURN_SPANS = "_merged_turn_spans"
 EXTRA_RUNTIME_USER_PREFIXES = (
     "[System: The active model for this chat has changed to ",
     "Cronjob Response: ",
+    # Legacy cron transcript mirrors (cron.scheduler_delivery._cron_mirror_message).
+    # They are stored as user rows for replay context, not human prompts.
+    "[Cron delivery: ",
     "[System note: the language server reported problems in files you edited this turn,",
 )
 
